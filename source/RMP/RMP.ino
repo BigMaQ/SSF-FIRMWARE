@@ -41,11 +41,10 @@ const int pwmBrightness = 3;
 // ============================================================================
 // PANEL IDENTIFICATION
 // ============================================================================
-const char* PANEL_IDENT = "RMP, v1.7 MAQ";
-const char  FW_VERSION[] = "1.7";
+const char* PANEL_IDENT = "RMP, v2.0 MAQ";
+const char  FW_VERSION[] = "2.0";
 const char  PANEL_SN_PREFIX[] = "RMP-";   // SN-Präfix / SN prefix / คำนำหน้า SN
 bool identSentOnStart = false;
-unsigned long pauseUntil = 0;
 
 // Serial Number – eindeutige Panel-ID / unique panel ID / รหัสแผงเฉพาะ
 // Wird beim ersten Start generiert und im EEPROM gespeichert
@@ -65,20 +64,31 @@ const int DISP_RIGHT = 1;
 // ============================================================================
 // LED STATE (desired + hardware cache)
 // ============================================================================
-// Backlight mask: which LED1 (high byte) bits are controlled by BL/BLT
-// RMP: all 8 bits of LED1 high byte are backlight controlled
-const uint8_t BACKLIGHT_MASK = 0b11111111;  // LED1 high byte → all backlight
+// Backlight mask: which LED1 (high byte) bits are controlled by BL
+// RMP: Bits 0-5 = Panelbeleuchtung (BL), Bits 6/7 = ADF- und SEL-LED.
+// (FDC-Konfiguration: led1:0x3F:BACKLIGHT + led_led1_b7/b8 = ADF/SEL)
+const uint8_t BACKLIGHT_MASK = 0b00111111;
+
+// Ein PWM-Pin fuer BEIDE Gruppen (Pro Micro: kein Pin mehr frei) — BL dimmt
+// also Panelbeleuchtung UND Annunciator-LEDs.  Damit die Annunciators nicht
+// mit ausgehen, wenn das Backlight auf 0 steht, bekommt die PWM-Schiene einen
+// Boden.  Unter BL_OFF_THRESHOLD gilt das Backlight als "aus" (nur die
+// Maskenbits werden genullt, die Schiene bleibt auf PWM_FLOOR).
+const uint8_t BL_OFF_THRESHOLD = 10;
+const uint8_t PWM_FLOOR = 50;
+// Startwert der Helligkeit: unter BL_OFF_THRESHOLD, also Backlight aus, aber
+// die Annunciator-LEDs sind nicht dunkel (die Schiene haelt sie auf PWM_FLOOR).
+const uint8_t BL_INIT = 9;
+// Buttontest-Fade: Millisekunden pro Stufe (50..255 = 205 Stufen).
+//   1 = 205 ms (zu flott), 2 = 410 ms, 3 = 615 ms
+const uint8_t BT_FADE_STEP_MS = 2;
 
 uint16_t desiredLedState = 0x0000;  // 16 bits: LED1=high byte (free bits), LED2=low byte
-uint16_t hwLedState      = 0x0000;
 
 bool desiredIlsLed = false;
 bool desiredMlsLed = false;
-bool hwIlsLed = false;
-bool hwMlsLed = false;
 
-uint8_t desiredBrightness = 0;
-uint8_t hwBrightness = 0;
+uint8_t desiredBrightness = BL_INIT;
 
 bool diagActive = false;  // Set true during DIAG to bypass backlight mask
 
@@ -106,36 +116,31 @@ uint8_t inputState1 = 0x00;
 uint8_t inputState2 = 0x00;
 uint8_t lastInputState1 = 0x00;
 uint8_t lastInputState2 = 0x00;
-uint8_t prevInputState1 = 0x00;  // Track previous state to detect actual changes
-uint8_t prevInputState2 = 0x00;
-uint8_t pendingChanged1 = 0x00; // changes detected at debounce time, consumed by menu tests
-uint8_t pendingChanged2 = 0x00;
 
 // ============================================================================
 // ROTARY ENCODER STATE
 // ============================================================================
-volatile int rotary1Counter = 0;
-volatile int rotary2Counter = 0;
+int rotary1Counter = 0;
+int rotary2Counter = 0;
 int lastRotary1Counter = 0;
 int lastRotary2Counter = 0;
 
-volatile uint8_t rotary1LastEncoded = 0;
-volatile uint8_t rotary2LastEncoded = 0;
+uint8_t rotary1LastEncoded = 0;
+uint8_t rotary2LastEncoded = 0;
 
 // Rotary speed detection (fast = 2 steps, slow = 1 step)
-volatile unsigned long rotary1LastChangeTime = 0;
-volatile unsigned long rotary2LastChangeTime = 0;
-const unsigned long ROTARY_FAST_THRESHOLD_MS = 50;
+unsigned long rotary1LastChangeTime = 0;
+unsigned long rotary2LastChangeTime = 0;
 
 // Toggle-based double-step filter: after counting a step, skip the next
 // same-direction transition.  This reliably maps 2 quadrature edges/detent
 // to 1 counter increment, regardless of timing.
-volatile int rotary1LastDir = 0;
-volatile bool rotary1Skip = false;
-volatile int rotary2LastDir = 0;
-volatile bool rotary2Skip = false;
+int rotary1LastDir = 0;
+bool rotary1Skip = false;
+int rotary2LastDir = 0;
+bool rotary2Skip = false;
 // Menu-specific guard to avoid double-counting when navigating menus
-volatile unsigned long rotary1LastMenuEventTs = 0;
+unsigned long rotary1LastMenuEventTs = 0;
 const unsigned long ROTARY_MENU_MIN_MS = 180; // minimum ms between accepted rotary increments while in menu (increased to reduce double-count)
 
 // MobiFlight-style rotary encoder configuration
@@ -167,10 +172,6 @@ const uint8_t EEPROM_FORMAT_VERSION = 3;  // v3: +serial_number (9 bytes)
 // 19-27: serial_number[9] (8 hex chars + null) / Seriennummer / หมายเลขซีเรียล
 // 28: checksum (uint8)
 
-// Editing buffer for Settings->HW ID
-char editReg[9] = {0}; // 8 chars + null
-int editPos = 0;
-
 // PIN & Settings state (Serial-based, not menu-based)
 bool settingsEnabled = false;
 const char SETTINGS_PIN[] = "0815";
@@ -181,8 +182,6 @@ const char SETTINGS_PIN[] = "0815";
 unsigned long lastLoopTs = 0;
 const unsigned long LOOP_INTERVAL_MS = 10;
 
-unsigned long lastSendTs = 0;
-const unsigned long SEND_MIN_INTERVAL_MS = 10;
 
 unsigned long lastDebounceTs = 0;
 // DEBOUNCE_MS now uses CFG_BUTTON_DEBOUNCE (set above in config section)
@@ -227,17 +226,6 @@ const ButtonDef buttons_IN2[8] = {
   {"UnUSEd", 0, 0},  // Bit 7: Unused
 };
 
-// Button LED state tracking for fade effects
-struct ButtonLEDState {
-  uint8_t targetBrightness;  // 0 = off, 255 = full
-  uint8_t currentBrightness; // For fade animations
-  unsigned long fadeStartTs;
-  bool isFading;
-};
-
-// Track LED fade state for each button (8 on IN1 + 8 on IN2)
-ButtonLEDState buttonLEDStates[16];
-
 void displayButtonPressed(uint8_t bitIndex, uint8_t registerNum) {
   const ButtonDef *btn = (registerNum == 1) ? &buttons_IN1[bitIndex] : &buttons_IN2[bitIndex];
   displayText(btn->name, "PrESEd");
@@ -277,53 +265,6 @@ void controlButtonLED(uint8_t bitIndex, uint8_t registerNum, bool pressed) {
   applyLEDOutputs();
 }
 
-void updateButtonLEDFades() {
-  // Update fade animations for button LEDs (called from main loop in menu)
-  unsigned long now = millis();
-  const unsigned long FADE_DURATION_MS = 300;
-  
-  for (int i = 0; i < 16; i++) {
-    if (!buttonLEDStates[i].isFading) continue;
-    
-    unsigned long elapsed = now - buttonLEDStates[i].fadeStartTs;
-    if (elapsed >= FADE_DURATION_MS) {
-      buttonLEDStates[i].currentBrightness = buttonLEDStates[i].targetBrightness;
-      buttonLEDStates[i].isFading = (buttonLEDStates[i].targetBrightness > 0);
-      if (buttonLEDStates[i].targetBrightness == 0) {
-        // Final fade-out: clear the LED bit
-        uint8_t registerNum = (i < 8) ? 1 : 2;
-        uint8_t bitIndex = i % 8;
-        const ButtonDef *btn = (registerNum == 1) ? &buttons_IN1[bitIndex] : &buttons_IN2[bitIndex];
-        
-        if (btn->ledRegister > 0) {
-          uint16_t ledMask = (btn->ledRegister == 1)
-            ? (1 << (8 + btn->ledBit))
-            : (1 << btn->ledBit);
-          desiredLedState &= ~ledMask;
-          applyLEDOutputs();
-        } else if (registerNum == 2 && bitIndex == 2) {
-          desiredIlsLed = false;
-          applyLEDOutputs();
-        } else if (registerNum == 2 && bitIndex == 3) {
-          desiredMlsLed = false;
-          applyLEDOutputs();
-        }
-      }
-      continue;
-    }
-    
-    // Interpolate brightness fade
-    float progress = (float)elapsed / FADE_DURATION_MS;
-    if (buttonLEDStates[i].targetBrightness == 0) {
-      // Fade out (255 -> 0)
-      buttonLEDStates[i].currentBrightness = (uint8_t)(255 * (1.0 - progress));
-    } else {
-      // Fade in (0 -> 255)
-      buttonLEDStates[i].currentBrightness = (uint8_t)(255 * progress);
-    }
-  }
-}
-
 // ============================================================================
 // BOOT / CONNECTION STATE
 // ============================================================================
@@ -331,24 +272,14 @@ enum BootState { BOOT_INIT, BOOT_FADE, BOOT_RUNNING, BOOT_DIAG_MENU, BOOT_DIAG_T
 BootState bootState = BOOT_INIT;
 unsigned long bootFadeStart = 0;
 const unsigned long BOOT_FADE_DURATION_MS = 1500;
-unsigned long bootSequenceStart = 0;
 
 // Boot version message (non-blocking, auto-clears after 5s)
 bool bootMessageShown = false;
 unsigned long bootMessageStart = 0;
 const unsigned long BOOT_MESSAGE_DURATION_MS = 5000;
 
-// External state control (from host via STATE:00/01)
-bool hostOnline = false;  // false = offline, true = online
-const char offlineMessage1[] = "no FS ";
-const char offlineMessage2[] = "onLinE";
-unsigned long offlineDisplayStart = 0;  // When offline message was shown
-const unsigned long OFFLINE_DISPLAY_DURATION_MS = 10000;  // Show for 10 seconds
-bool offlineMessageShown = false;  // Track if message is currently displayed
-
 // DIAG mode state (menu & test)
 unsigned long diagStartTime = 0;
-int diagStage = 0;
 bool diagComboWasActive = false;  // Track if combo was pressed (prevent re-trigger while held)
 
 // Menu related state
@@ -359,7 +290,6 @@ int menuMode = 0;         // 0 = main menu, 1 = submenu for option1, 2 = button 
 int lastMenuRotary1 = 0;
 int lastMenuRotary2 = 0;
 bool lastXferPressed = false;
-unsigned long lastXferPressTime = 0;
 const uint8_t BUTTON_XFER_MASK1 = 0x01; // XFER on inputState1 bit 0 (IN1:00000001)
 const uint8_t BUTTON_XFER_MASK2 = 0x00; // ignore inputState2 for XFER
 
@@ -387,7 +317,6 @@ char lastDsp2Val[12] = "";   // cached last DSP2 value
 // RUNTIME BUFFERS / FLAGS
 // ============================================================================
 char serialAccum[64] = "";
-bool forceSendNext = false;
 
 // ============================================================================
 // HELPER FUNCTIONS - STRING FORMATTING
@@ -433,14 +362,6 @@ void triggerSoftwareReset(bool showMessage = true) {
   }
 }
 
-uint16_t parseBin16(const char* s) {
-  uint16_t v = 0;
-  for (int i = 0; s[i]; i++) {
-    if (s[i] == '0' || s[i] == '1') v = (v << 1) | (s[i] == '1' ? 1 : 0);
-  }
-  return v;
-}
-
 // ============================================================================
 // MAX7219 DISPLAY FUNCTIONS
 // ============================================================================
@@ -454,7 +375,9 @@ void initDisplays() {
 }
 
 void setDisplayBrightness(uint8_t brightness) {
-  displayBrightness = constrain(brightness, 0, 15);
+  uint8_t neu = constrain(brightness, 0, 15);
+  if (neu == displayBrightness) return;   // kein SPI-Transfer ohne Aenderung
+  displayBrightness = neu;
   for (int dev = 0; dev < 2; dev++) {
     lc.setIntensity(dev, displayBrightness);
   }
@@ -583,6 +506,9 @@ void displayText(const char* left, const char* right) {
   strncpy(currentLeftFull, left, 20); currentLeftFull[20] = 0;
   strncpy(currentRightFull, right, 20); currentRightFull[20] = 0;
   
+  // Scrollen ist NUR im DIAG-Menue aktiv (scrollTick haengt in runDiagMenu):
+  // der A320 sendet nie mehr als 6 Stellen, im Flugbetrieb wird also nicht
+  // gescrollt.  Wer einen laengeren Text schickt, bekommt die ersten 6.
   scrollLeftEnabled = (effLen(currentLeftFull) > 6);
   scrollRightEnabled = (effLen(currentRightFull) > 6);
   scrollOffsetLeft = 0;
@@ -631,7 +557,7 @@ void shiftOutLEDs(uint16_t ledBits) {
 void applyLEDOutputs() {
   // Combine free bits + backlight bits, inverted PWM
   // In DIAG mode, bypass mask — direct full 16-bit control
-  uint8_t backlightBits = (diagActive || desiredBrightness > 0) ? BACKLIGHT_MASK : 0x00;
+  uint8_t backlightBits = (diagActive || desiredBrightness >= BL_OFF_THRESHOLD) ? BACKLIGHT_MASK : 0x00;
   uint16_t output;
   if (diagActive) {
     output = desiredLedState;
@@ -650,13 +576,18 @@ void applyLEDOutputs() {
   }
   digitalWrite(ledIlsSel, ilsOut ? HIGH : LOW);
   digitalWrite(ledMlsSel, mlsOut ? HIGH : LOW);
-  // Inverted PWM: BL:0 = off, BL:255 = full brightness
-  analogWrite(pwmBrightness, 255 - desiredBrightness);
+  // Inverted PWM: BL:0 = off, BL:255 = full brightness.
+  // Gemeinsame Schiene: nie unter PWM_FLOOR, sonst gehen die Annunciator-LEDs
+  // mit dem Backlight aus.  Im DIAG-Menue (Fadetest) und in der Boot-Animation
+  // wird roh gefahren, sonst waere der Fade bei 50 abgeschnitten.
+  uint8_t pwmLevel = desiredBrightness;
+  // Boden in jedem Betriebszustand — nur die Boot-Animation faehrt roh (0..255),
+  // sonst wuerde der Fade bei PWM_FLOOR abgeschnitten.
+  if (bootState != BOOT_INIT && bootState != BOOT_FADE && pwmLevel < PWM_FLOOR) {
+    pwmLevel = PWM_FLOOR;
+  }
+  analogWrite(pwmBrightness, 255 - pwmLevel);
   
-  hwLedState = output;
-  hwIlsLed = desiredIlsLed;
-  hwMlsLed = desiredMlsLed;
-  hwBrightness = desiredBrightness;
 }
 
 void setLEDState(uint16_t ledBits, bool ils, bool mls, uint8_t brightness) {
@@ -698,7 +629,7 @@ void readShiftRegisters(uint8_t &in1, uint8_t &in2) {
 }
 
 // ============================================================================
-// ROTARY ENCODER INTERRUPTS
+// ROTARY ENCODER (POLLING — es gibt keine Interrupts mehr, siehe setup())
 // ============================================================================
 void updateRotary1() {
   uint8_t MSB = digitalRead(rotary1PinA);
@@ -920,6 +851,101 @@ static int atoi_s(const char* s) {
   return v * sign;
 }
 
+
+// ── Anzeige-Ausgabe fuer DSP1/DSP2 ─────────────────────────────────────────
+// Der komplette Block stand frueher zweimal in processIncomingLine (links und
+// rechts, ~75 Zeilen identisch).  Jetzt einpfadig mit Kanal als Parameter.
+static void blankDisplay(int dev, char* disp) {
+  for (int d = 0; d < 6; d++) lc.setRow(dev, d, 0);
+  disp[0] = 0;
+}
+
+// Text rechtsbuendig in 6 Stellen; '.' zaehlt nicht als Stelle (DP-Marker).
+static void renderText(int dev, char* disp, const char* text) {
+  int elen = 0;
+  for (const char* p = text; *p; p++) if (*p != '.') elen++;
+  int pad = 6 - elen;
+  if (pad > 0) { memset(disp, ' ', pad); strncpy(disp + pad, text, 12 - pad); }
+  else { strncpy(disp, text, 12); }
+  disp[11] = 0;
+  updateDisplay(dev, disp);
+}
+
+// Kursanzeige "C-123" (nur NAV-Modus)
+static void renderCourse(int dev, char* disp, int courseVal) {
+  disp[0] = ' ';
+  disp[1] = 'C'; disp[2] = '-';
+  snprintf(disp + 3, 4, "%03d", courseVal);
+  disp[6] = 0;
+  updateDisplay(dev, disp);
+}
+
+// ADF: kHz mit einer Dezimalstelle, rechtsbuendig (>999 -> /100, <100 -> *10)
+static void renderAdf(int dev, char* disp, int dspVal) {
+  int adfVal = dspVal;
+  if (adfVal > 999) adfVal /= 100;
+  else if (adfVal < 100) adfVal *= 10;
+  char adfBuf[8];
+  snprintf(adfBuf, 8, "%d.0", adfVal);
+  renderText(dev, disp, adfBuf);
+}
+
+// Inhalt eines DSP-Kanals auf die Anzeige bringen.
+// links = true -> DSP1/displayLeft, links = false -> DSP2/displayRight
+static void handleDspChannel(bool links, const char* val) {
+  const int dev = links ? DISP_LEFT : DISP_RIGHT;
+  char* disp = links ? displayLeft : displayRight;
+  int dspVal = atoi_s(val);
+
+  // Rohwert immer merken — auch wenn dAtA die Seite gerade belegt.
+  if (links) { strncpy(lastDsp1Val, val, 11); lastDsp1Val[11] = 0; }
+  else       { strncpy(lastDsp2Val, val, 11); lastDsp2Val[11] = 0; }
+
+  if (dataMode && (links == dataOnLeft)) return;   // dAtA belegt diese Seite
+
+  if (dspVal < 0 || val[0] == '-') {          // negativ -> dunkel
+    blankDisplay(dev, disp);
+  } else if (desiredLedState & 0x4000) {      // ADF-Modus (LED1 Bit 6)
+    renderAdf(dev, disp, dspVal);
+  } else if (desiredLedState & 0x0040) {      // NAV-LED an -> Kurs oder Frequenz
+    bool isCourse = false;
+    int courseVal = 0;
+    const char* dot = strchr(val, '.');
+    if (dot) {
+      // "0.123" -> Kurs (nur wenn der ganzzahlige Teil 0 ist und der Rest 0..359)
+      int intPart = atoi_s(val);              // atoi_s stoppt am '.'
+      int fracPart = atoi_s(dot + 1);
+      if (intPart == 0 && fracPart >= 0 && fracPart <= 359) {
+        isCourse = true;
+        courseVal = fracPart;
+      }
+    } else if (dspVal >= 0 && dspVal <= 359) {
+      isCourse = true;
+      courseVal = dspVal;
+    }
+    if (isCourse) renderCourse(dev, disp, courseVal);
+    else          renderText(dev, disp, val);
+  } else if (dspVal == 0) {
+    blankDisplay(dev, disp);
+  } else {
+    renderText(dev, disp, val);
+  }
+}
+
+// DATA-Modus: VHF3-LED an -> linke Anzeige zeigt "dAtA" (XFER wechselt die Seite).
+// Stand frueher zweimal im Code (LED2-Zweig und loop) — jetzt eine Stelle.
+static void updateDataModeFromLed() {
+  bool vhf3An = (desiredLedState & 0x0004) != 0;   // VHF3-LED = LED2 Bit 2
+  if (vhf3An && !dataMode) {
+    dataMode = true;
+    dataOnLeft = true;
+    strncpy(displayLeft, " dAtA ", 6); displayLeft[6] = 0;
+    updateDisplay(DISP_LEFT, displayLeft);
+  } else if (!vhf3An && dataMode) {
+    dataMode = false;
+  }
+}
+
 void processIncomingLine(const char* line) {
   char token[32];
   int tlen = 0;
@@ -941,41 +967,10 @@ void processIncomingLine(const char* line) {
       
       // Find colon
       char* colon = strchr(tok, ':');
-      if (!colon) {
-        if (strieq(tok, "VER") || strieq(tok, "VERSION") || strieq(tok, "IDENT")) {
-          sendIdentAndState();
-        } else if (strieq(tok, "REQ")) {
-          sendStatusImmediate();
-        } else if (strieq(tok, "DIAG")) {
-          if (bootState == BOOT_RUNNING) {
-            bootState = BOOT_DIAG_MENU;
-            diagActive = true;
-            diagStartTime = millis();
-            diagStage = 0;
-            Serial.println("DIAG:START;");
-          }
-        } else if (stripre(tok, "SET ")) {
-          // SET without colon: EXIT, WRITE
-          char* sc = tok + 4;
-          while (*sc == ' ') sc++;
-          if (stripre(sc, "EXIT")) {
-            settingsEnabled = false;
-            Serial.println("SET EXIT:OK ;");
-          } else if (stripre(sc, "WRITE")) {
-            if (settingsEnabled) {
-              saveHWInfo();
-              settingsEnabled = false;
-              displayText("SAUE ", "SAUE ");
-              delay(1000);
-              Serial.println("WRITE:OK ;");
-              triggerSoftwareReset(false);
-            } else {
-              Serial.println("WRITE:LOCKED ;");
-            }
-          }
-        }
-        if (c == 0) break; else continue;
-      }
+      // Der einzige Aufrufer (processSerialTokensFromHost) reicht nur Tokens MIT
+      // Doppelpunkt herein.  Der frueher hier stehende Befehlssatz (VER/REQ/DIAG/
+      // SET ohne ':') war damit unerreichbar — die Token-Fassung macht das bereits.
+      if (!colon) { if (c == 0) break; else continue; }
       
       *colon = 0;
       char* key = tok;
@@ -997,15 +992,7 @@ void processIncomingLine(const char* line) {
       }
       else if (strieq(kp, "LED2")) {
         desiredLedState = (desiredLedState & 0xFF00) | parseBin8(val);
-        // Immediate DATA mode update on VHF3 LED change
-        bool vhf3Now = (desiredLedState & 0x0004) != 0;
-        if (vhf3Now && !dataMode) {
-          dataMode = true; dataOnLeft = true;
-          strncpy(displayLeft, " dAtA ", 6); displayLeft[6] = 0;
-          updateDisplay(DISP_LEFT, displayLeft);
-        } else if (!vhf3Now && dataMode) {
-          dataMode = false;
-        }
+        updateDataModeFromLed();   // VHF3-LED ist der DATA-Modus
         applyLEDOutputs();
       }
       else if (strieq(kp, "LED3")) {
@@ -1022,161 +1009,13 @@ void processIncomingLine(const char* line) {
         setDisplayBrightness(atoi_s(val));
       }
       else if (strieq(kp, "DSP1")) {
-        int dspVal = atoi_s(val);
-        // Always cache the raw value for DATA mode restore
-        strncpy(lastDsp1Val, val, 11); lastDsp1Val[11] = 0;
-        // DATA mode: if this display is the "dAtA" side, ignore incoming DSP value
-        if (dataMode && dataOnLeft) {
-          // dAtA blocks DSP1 – value is cached above for later restore
-        } else if (dspVal < 0 || val[0] == '-') {
-          // Any negative value → blank display
-          for (int d = 0; d < 6; d++) lc.setRow(DISP_LEFT, d, 0);
-          displayLeft[0] = 0;
-        } else if (desiredLedState & 0x4000) {
-          // --- ADF mode (LED1 bit 6) → kHz with one decimal, right-aligned ---
-          // > 999 → /100, < 100 → *10, else as-is; always append ".0"
-          int adfVal = dspVal;
-          if (adfVal > 999) adfVal /= 100;
-          else if (adfVal < 100) adfVal *= 10;
-          char adfBuf[8];
-          snprintf(adfBuf, 8, "%d.0", adfVal);
-          int elen = 0; for (const char* p = adfBuf; *p; p++) if (*p != '.') elen++;
-          int pad = 6 - elen;
-          if (pad > 0) { memset(displayLeft, ' ', pad); strncpy(displayLeft + pad, adfBuf, 12 - pad); }
-          else { strncpy(displayLeft, adfBuf, 12); }
-          displayLeft[11] = 0;
-          updateDisplay(DISP_LEFT, displayLeft);
-        } else if (desiredLedState & 0x0040) {
-          // --- NAV LED on → course mode active ---
-          // With decimal point: "0.000".."0.359" → course (×1000)
-          // Without decimal point: 0..359 → course, >=360 → frequency
-          bool isCourse = false;
-          int courseVal = 0;
-          char* dot = strchr(val, '.');
-          if (dot) {
-            *dot = 0;
-            int intPart = atoi_s(val);
-            int fracPart = atoi_s(dot + 1);
-            *dot = '.';
-            if (intPart == 0 && fracPart >= 0 && fracPart <= 359) {
-              isCourse = true;
-              courseVal = fracPart;
-            }
-          } else {
-            if (dspVal >= 0 && dspVal <= 359) {
-              isCourse = true;
-              courseVal = dspVal;
-            }
-          }
-
-          if (isCourse) {
-            displayLeft[0] = ' ';
-            displayLeft[1] = 'C'; displayLeft[2] = '-';
-            snprintf(displayLeft + 3, 4, "%03d", courseVal);
-            displayLeft[6] = 0;
-            updateDisplay(DISP_LEFT, displayLeft);
-          } else {
-            // Not a course value → frequency
-            int elen = 0; for (const char* p = val; *p; p++) if (*p != '.') elen++;
-            int pad = 6 - elen;
-            if (pad > 0) { memset(displayLeft, ' ', pad); strncpy(displayLeft + pad, val, 12 - pad); }
-            else { strncpy(displayLeft, val, 12); }
-            displayLeft[11] = 0;
-            updateDisplay(DISP_LEFT, displayLeft);
-          }
-        } else if (dspVal == 0) {
-          // NAV LED off + value 0 → blank
-          for (int d = 0; d < 6; d++) lc.setRow(DISP_LEFT, d, 0);
-          displayLeft[0] = 0;
-        } else {
-          // NAV LED off + non-zero → frequency
-          int elen = 0; for (const char* p = val; *p; p++) if (*p != '.') elen++;
-          int pad = 6 - elen;
-          if (pad > 0) { memset(displayLeft, ' ', pad); strncpy(displayLeft + pad, val, 12 - pad); }
-          else { strncpy(displayLeft, val, 12); }
-          displayLeft[11] = 0;
-          updateDisplay(DISP_LEFT, displayLeft);
-        }
+        handleDspChannel(true, val);
       }
       else if (strieq(kp, "DSP2")) {
-        int dspVal = atoi_s(val);
-        // Always cache the raw value for DATA mode restore
-        strncpy(lastDsp2Val, val, 11); lastDsp2Val[11] = 0;
-        if (dataMode && !dataOnLeft) {
-          // dAtA blocks DSP2 – value is cached above for later restore
-        } else if (dspVal < 0 || val[0] == '-') {
-          for (int d = 0; d < 6; d++) lc.setRow(DISP_RIGHT, d, 0);
-          displayRight[0] = 0;
-        } else if (desiredLedState & 0x4000) {
-          // --- ADF mode (LED1 bit 6) → kHz with one decimal, right-aligned ---
-          int adfVal = dspVal;
-          if (adfVal > 999) adfVal /= 100;
-          else if (adfVal < 100) adfVal *= 10;
-          char adfBuf[8];
-          snprintf(adfBuf, 8, "%d.0", adfVal);
-          int elen = 0; for (const char* p = adfBuf; *p; p++) if (*p != '.') elen++;
-          int pad = 6 - elen;
-          if (pad > 0) { memset(displayRight, ' ', pad); strncpy(displayRight + pad, adfBuf, 12 - pad); }
-          else { strncpy(displayRight, adfBuf, 12); }
-          displayRight[11] = 0;
-          updateDisplay(DISP_RIGHT, displayRight);
-        } else if (desiredLedState & 0x0040) {
-          // --- NAV LED on → course mode active ---
-          bool isCourse = false;
-          int courseVal = 0;
-          char* dot = strchr(val, '.');
-          if (dot) {
-            *dot = 0;
-            int intPart = atoi_s(val);
-            int fracPart = atoi_s(dot + 1);
-            *dot = '.';
-            if (intPart == 0 && fracPart >= 0 && fracPart <= 359) {
-              isCourse = true;
-              courseVal = fracPart;
-            }
-          } else {
-            if (dspVal >= 0 && dspVal <= 359) {
-              isCourse = true;
-              courseVal = dspVal;
-            }
-          }
-
-          if (isCourse) {
-            displayRight[0] = ' ';
-            displayRight[1] = 'C'; displayRight[2] = '-';
-            snprintf(displayRight + 3, 4, "%03d", courseVal);
-            displayRight[6] = 0;
-            updateDisplay(DISP_RIGHT, displayRight);
-          } else {
-            int elen = 0; for (const char* p = val; *p; p++) if (*p != '.') elen++;
-            int pad = 6 - elen;
-            if (pad > 0) { memset(displayRight, ' ', pad); strncpy(displayRight + pad, val, 12 - pad); }
-            else { strncpy(displayRight, val, 12); }
-            displayRight[11] = 0;
-            updateDisplay(DISP_RIGHT, displayRight);
-          }
-        } else if (dspVal == 0) {
-          // NAV LED off + value 0 → blank
-          for (int d = 0; d < 6; d++) lc.setRow(DISP_RIGHT, d, 0);
-          displayRight[0] = 0;
-        } else {
-          // NAV LED off + non-zero → frequency
-          int elen = 0; for (const char* p = val; *p; p++) if (*p != '.') elen++;
-          int pad = 6 - elen;
-          if (pad > 0) { memset(displayRight, ' ', pad); strncpy(displayRight + pad, val, 12 - pad); }
-          else { strncpy(displayRight, val, 12); }
-          displayRight[11] = 0;
-          updateDisplay(DISP_RIGHT, displayRight);
-        }
-      }
-      else if (strieq(kp, "STATE")) {
-        hostOnline = (strcmp(val, "01") == 0 || strcmp(val, "1") == 0);
-        if (hostOnline && strcmp(displayLeft, offlineMessage1) == 0 && strcmp(displayRight, offlineMessage2) == 0) {
-          displayText("      ", "      ");
-        }
+        handleDspChannel(false, val);
       }
       else if (strieq(kp, "REQ")) {
-        forceSendNext = true;
+        sendStatusImmediate();
       }
       else if (strieq(kp, "VER")) {
         sendIdentAndState();
@@ -1359,7 +1198,9 @@ void processSerialTokensFromHost() {
     if (c == '\r') continue;
     if (c == '\n') c = ';';
     int alen = strlen(serialAccum);
+    // Ueberlauf: Zeile verwerfen statt angeschnitten auszufuehren
     if (alen < 63) { serialAccum[alen] = c; serialAccum[alen + 1] = 0; }
+    else { serialAccum[0] = 0; }
     
     char* semi;
     while ((semi = strchr(serialAccum, ';')) != NULL) {
@@ -1434,7 +1275,6 @@ void processSerialTokensFromHost() {
           bootState = BOOT_DIAG_MENU;
           diagActive = true;
           diagStartTime = millis();
-          diagStage = 0;
           menuInitialized = false;
           Serial.println("DIAG:MENU_START;");
         }
@@ -1454,30 +1294,6 @@ void processSerialTokensFromHost() {
 // ============================================================================
 // STATUS SENDING
 // ============================================================================
-void sendStatus() {
-  unsigned long now = millis();
-  if (!forceSendNext && (now - lastSendTs) < SEND_MIN_INTERVAL_MS) return;
-  
-  char b8[9];
-  bin8(b8, inputState1); Serial.print("IN1:"); Serial.print(b8); Serial.print(";");
-  bin8(b8, inputState2); Serial.print("IN2:"); Serial.print(b8); Serial.print(";");
-  
-  // Send rotary encoder deltas (reset after sending)
-  int rt1Delta = rotary1Counter - lastRotary1Counter;
-  int rt2Delta = rotary2Counter - lastRotary2Counter;
-  
-  if (rt1Delta != 0 || rt2Delta != 0 || forceSendNext) {
-    Serial.print("RT1:"); Serial.print(rt1Delta); Serial.print(";");
-    Serial.print("RT2:"); Serial.print(rt2Delta); Serial.print(";");
-    lastRotary1Counter = rotary1Counter;
-    lastRotary2Counter = rotary2Counter;
-  }
-  
-  Serial.println();
-  lastSendTs = now;
-  forceSendNext = false;
-}
-
 void sendStatusImmediate() {
   // Force send immediately, bypassing throttle and always including rotary data
   char b8[9];
@@ -1495,112 +1311,77 @@ void sendStatusImmediate() {
   // Reset deltas after sending
   lastRotary1Counter = rotary1Counter;
   lastRotary2Counter = rotary2Counter;
-  lastSendTs = millis();
 }
 
 // ============================================================================
-// BOOT SEQUENCE
+// BACKLIGHT TEST (DIAG): Breather (auto) oder von Hand ueber Rotary
 // ============================================================================
-void runBootSequence() {
-  unsigned long elapsed = millis() - bootSequenceStart;
-  
-  // Stage 1: LED pattern flash (0-300ms)
-  if (elapsed < 150) {
-    setLEDState(0xAAAA, true, false, 200);
-    displayText("      ", "      ");
-  }
-  else if (elapsed < 300) {
-    setLEDState(0x5555, false, true, 200);
-    displayText("      ", "      ");
-  }
-  // Stage 2: All LEDs on, display "--xx--" counter (left) and "  init" (right)
-  else if (elapsed < 450) {
-    setLEDState(0xFFFF, true, true, 200);
-    displayText("--00--", "  init");
-  }
-  else if (elapsed < 600) displayText("--01--", "  init");
-  else if (elapsed < 750) displayText("--02--", "  init");
-  else if (elapsed < 900) displayText("--03--", "  init");
-  else if (elapsed < 1050) displayText("--04--", "  init");
-  else if (elapsed < 1200) displayText("--05--", "  init");
-  else if (elapsed < 1350) displayText("--06--", "  init");
-  else if (elapsed < 1500) displayText("--07--", "  init");
-  else if (elapsed < 1650) displayText("--08--", "  init");
-  else if (elapsed < 1800) displayText("--09--", "  init");
-  else if (elapsed < 1950) displayText("--10--", "  init");
-  // Stage 3: Show PCB version (left) and A/C ident (right) (1950-2450ms)
-  else if (elapsed < 2450) {
-    char leftDisplay[8];
-    char rightDisplay[7];
-    // Left: full PCB version (trim/pad to 6 display positions, DP counts as extra char)
-    int li = 0;
-    for (int i = 0; CFG_PCB_VERSION[i] && li < 7; i++) {
-      if (CFG_PCB_VERSION[i] == ' ' && (li > 3)) continue; // skip space if already long
-      leftDisplay[li++] = CFG_PCB_VERSION[i];
-    }
-    while (li < 7) leftDisplay[li++] = ' ';
-    leftDisplay[7] = 0;
-    // Right: aircraft ident (trim/pad to 6 chars)
-    int ri = 0;
-    for (int i = 0; CFG_AIRCRAFT_REG[i] && ri < 6; i++) rightDisplay[ri++] = CFG_AIRCRAFT_REG[i];
-    while (ri < 6) rightDisplay[ri++] = ' ';
-    rightDisplay[6] = 0;
-    displayText(leftDisplay, rightDisplay);
-  }
-  // Stage 4: All off, sequence complete (2450ms+)
-  else {
-    setLEDState(0x0000, false, false, 0);
-    displayText("      ", "      ");
-    bootState = BOOT_RUNNING;
-    forceSendNext = true;
-    maybeSendIdentStartup();
-  }
-}
+void runBacklightTest(bool manual) {
+  // Backlight-Gruppe (LED1 0-5) an — sonst ist am PWM nichts zu sehen.
+  desiredLedState = (uint16_t)BACKLIGHT_MASK << 8;
+  desiredIlsLed = false;
+  desiredMlsLed = false;
+  applyLEDOutputs();
+  displayText(manual ? "MANual" : "Auto  ", "bL    ");
 
-// ============================================================================
-// OFFLINE DISPLAY (non-blocking)
-// ============================================================================
-void updateOfflineDisplay() {
-  unsigned long now = millis();
-  
-  // If host is offline
-  if (!hostOnline) {
-    // First time offline and display is blank - show message
-    if (!offlineMessageShown && strcmp(displayLeft, "      ") == 0 && strcmp(displayRight, "      ") == 0) {
-      strncpy(displayLeft, offlineMessage1, 6); displayLeft[6] = 0;
-      strncpy(displayRight, offlineMessage2, 6); displayRight[6] = 0;
-      updateDisplay(DISP_LEFT, displayLeft);
-      updateDisplay(DISP_RIGHT, displayRight);
-      offlineDisplayStart = now;
-      offlineMessageShown = true;
-    }
-    // If message is shown and timeout expired, clear it and STAY cleared
-    else if (offlineMessageShown && (now - offlineDisplayStart) >= OFFLINE_DISPLAY_DURATION_MS) {
-      if (strcmp(displayLeft, offlineMessage1) == 0 && strcmp(displayRight, offlineMessage2) == 0) {
-        strncpy(displayLeft, "      ", 6); displayLeft[6] = 0;
-        strncpy(displayRight, "      ", 6); displayRight[6] = 0;
-        updateDisplay(DISP_LEFT, displayLeft);
-        updateDisplay(DISP_RIGHT, displayRight);
+  unsigned long start = millis();
+  lastMenuRotary1 = rotary1Counter;
+  bool xferWas = (lastInputState1 & BUTTON_XFER_MASK1) != 0;
+  uint8_t level = manual ? desiredBrightness : 0;
+  int lastShown = -1;
+
+  while (true) {
+    unsigned long now = millis();
+    readShiftRegisters(inputState1, inputState2);
+    updateRotary1();          // ohne Polling steht rotary1Counter still!
+    updateRotary2();
+
+    if (manual) {
+      // Drehen an RT1 dimmt, 5 Stufen pro Rastung
+      int d1 = rotary1Counter - lastMenuRotary1;
+      if (d1 != 0) {
+        lastMenuRotary1 = rotary1Counter;
+        int neu = (int)level + d1 * 5;
+        // Rollover: nach 255 geht es unten wieder los, rueckwaerts von 0 auf 255
+        if (neu > 255) neu = 0;
+        if (neu < 0)   neu = 255;
+        level = (uint8_t)neu;
       }
+    } else {
+      // Breather: 3 s rauf, 3 s runter — ueber den ganzen Bereich 0..255
+      unsigned long phase = (now - start) % 6000UL;
+      level = (phase < 3000UL) ? (uint8_t)(255UL * phase / 3000UL)
+                               : (uint8_t)(255UL * (6000UL - phase) / 3000UL);
     }
-  } else {
-    offlineMessageShown = false;
+
+    analogWrite(pwmBrightness, 255 - level);   // roh, ohne PWM_FLOOR
+    desiredBrightness = level;
+
+    if (manual && lastShown != (int)level) {
+      lastShown = level;
+      char v[7];
+      snprintf(v, sizeof(v), "%u", (unsigned)level);
+      displayText("bL    ", v);
+    }
+
+    // Verlassen: XFER (Flanke), die ersten 400 ms sperren gegen das Enter
+    bool xfer = (inputState1 & BUTTON_XFER_MASK1) != 0;
+    if (xfer && !xferWas && (now - start) > 400) break;
+    xferWas = xfer;
+
+    delayMicroseconds(500);
   }
+
+  setLEDState(0x0000, false, false, BL_INIT);
+  displayText("      ", "      ");
 }
 
-// Reactivate offline message on button press
-void reactivateOfflineMessage() {
-  if (!hostOnline && !offlineMessageShown) {
-    if (strcmp(displayLeft, "      ") == 0 && strcmp(displayRight, "      ") == 0) {
-      strncpy(displayLeft, offlineMessage1, 6); displayLeft[6] = 0;
-      strncpy(displayRight, offlineMessage2, 6); displayRight[6] = 0;
-      updateDisplay(DISP_LEFT, displayLeft);
-      updateDisplay(DISP_RIGHT, displayRight);
-      offlineDisplayStart = millis();
-      offlineMessageShown = true;
-      Serial.println("OFFLINE:MESSAGE_REACTIVATED;");
-    }
-  }
+// Direkt geschaltete LEDs (ILS/MLS) haengen NICHT am PWM — die faden nicht
+// mit, sie muessen beim Loslassen sofort aus.  Die Treiber-LEDs bleiben bis
+// zum Fade-Ende an (siehe runButtonTest).
+static void releaseDirectLed(uint8_t bitIndex, uint8_t registerNum) {
+  const ButtonDef *btn = (registerNum == 1) ? &buttons_IN1[bitIndex] : &buttons_IN2[bitIndex];
+  if (btn->ledRegister == 0) controlButtonLED(bitIndex, registerNum, false);
 }
 
 // ============================================================================
@@ -1610,8 +1391,19 @@ void runButtonTest() {
   // Display "PRESS BUTTON" message initially
   static bool headerShown = false;
   static unsigned long testStartTime = 0;
+  static uint8_t btPressed = 0;             // wie viele Tasten gerade gedrueckt sind
+  static unsigned long btFadeTs = 0;
+  static bool btLedOn = false;              // LED-Bits sind noch geschaltet
   
   if (!headerShown) {
+    // Backlight-Bits (LED1 0-5) raus: im Tests bleibt nur die Tasten-LED an.
+    // Ohne Helligkeit steht die gemeinsame PWM-Schiene auf 255 -> OE aus ->
+    // KEINE Treiber-LED leuchtet (nur die direkt getriebenen ILS/MLS).
+    desiredLedState &= (uint16_t)~((uint16_t)BACKLIGHT_MASK << 8);
+    desiredBrightness = PWM_FLOOR;
+    btPressed = 0;
+    btLedOn = false;
+    applyLEDOutputs();
     displayText("PrESS ", "bUtton");
     testStartTime = millis();
     headerShown = true;
@@ -1642,9 +1434,13 @@ void runButtonTest() {
           if (isPressed) {
             displayButtonPressed(i, 1);
             controlButtonLED(i, 1, true);
+            btLedOn = true;
+            if (btPressed < 255) btPressed++;
           } else {
             displayButtonReleased(i, 1);
-            controlButtonLED(i, 1, false);
+            // Treiber-LED bleibt an (Fade laeuft runter), direkte LED sofort aus
+            releaseDirectLed(i, 1);
+            if (btPressed > 0) btPressed--;
           }
           lastButtonActivityTs = now;  // Update activity timestamp
         }
@@ -1665,9 +1461,13 @@ void runButtonTest() {
           if (isPressed) {
             displayButtonPressed(i, 2);
             controlButtonLED(i, 2, true);
+            btLedOn = true;
+            if (btPressed < 255) btPressed++;
           } else {
             displayButtonReleased(i, 2);
-            controlButtonLED(i, 2, false);
+            // Treiber-LED bleibt an (Fade laeuft runter), direkte LED sofort aus
+            releaseDirectLed(i, 2);
+            if (btPressed > 0) btPressed--;
           }
           lastButtonActivityTs = now;  // Update activity timestamp
         }
@@ -1729,6 +1529,26 @@ void runButtonTest() {
     }
     xferWasPressed = xferPressed;
     
+    // --- Fade In / Out ueber die gemeinsame PWM-Schiene -------------------
+    // Im Buttontest ist nur die gedrueckte LED an, ein PWM-Fade sieht also aus
+    // wie das Dimmen genau dieser LED.  Die LED selbst geht beim Loslassen
+    // sofort aus (controlButtonLED), nur die Schiene laeuft mit gleicher
+    // Geschwindigkeit zurueck.
+    uint8_t ziel = (btPressed > 0) ? 255 : PWM_FLOOR;
+    if (desiredBrightness != ziel) {
+      if ((now - btFadeTs) >= BT_FADE_STEP_MS) {
+        btFadeTs = now;
+        if (desiredBrightness < ziel) desiredBrightness++;
+        else                          desiredBrightness--;
+        analogWrite(pwmBrightness, 255 - desiredBrightness);
+      }
+    } else if (btPressed == 0 && btLedOn) {
+      // Fade ist fertig runtergelaufen -> jetzt erst die LED-Bits loeschen
+      btLedOn = false;
+      desiredLedState = 0x0000;
+      applyLEDOutputs();
+    }
+
     // Small delay to prevent Arduino lock-up (1ms = 1000 loops/sec)
     delayMicroseconds(500);
   }
@@ -1840,7 +1660,11 @@ void runDiagMenu() {
     menuIndex = 0;
     menuMode = 0;
     lastMenuRotary1 = rotary1Counter;
-    lastXferPressed = false;
+    // Taste kann nach einem ESC noch gedrueckt sein / prellen -> Ist-Zustand
+    // uebernehmen, sonst zaehlt derselbe Druck gleich als neue Flanke und
+    // springt sofort in den ersten Menuepunkt (Display-Test).
+    lastXferPressed = ((lastInputState1 & BUTTON_XFER_MASK1) || (lastInputState2 & BUTTON_XFER_MASK2));
+    lastXferHandledTs = now;
     displayText("dIAG  ", "n$Enu ");
     lastMenuActivityTs = now;
     lastMenuNavTs = now;
@@ -1878,7 +1702,7 @@ void runDiagMenu() {
       if (delta > 0) menuIndex++;
       else menuIndex--;
       if (menuIndex < 0) menuIndex = 0;
-      if (menuIndex > 3) menuIndex = 3;
+      if (menuIndex > 4) menuIndex = 4;
       
       lastMenuRotary1 = rotary1Counter;
       lastMenuNavTs = now;
@@ -1891,14 +1715,14 @@ void runDiagMenu() {
       case 0: displayText("1. LED ", "tESt  "); break;
       case 1: displayText("2. butn", "tESt  "); break;
       case 2: displayText("3. Info", "      "); break;
-      case 3: displayText("4. Exit", "to RUN "); break;
+      case 3: displayText("4. bL  ", "tESt  "); break;
+      case 4: displayText("5. Exit", "to RUN "); break;
     }
 
     // XFER (Enter) handling
     bool xferPressed = ((lastInputState1 & BUTTON_XFER_MASK1) || (lastInputState2 & BUTTON_XFER_MASK2));
     if (xferPressed && !lastXferPressed && (now - lastXferHandledTs) >= XFER_IGNORE_MS) {
       lastXferPressed = true;
-      lastXferPressTime = now;
       lastXferHandledTs = now;
       lastMenuActivityTs = now;
 
@@ -1921,6 +1745,13 @@ void runDiagMenu() {
         menuMode = 5;  // Info display
         diagStartTime = now;
       } else if (menuIndex == 3) {
+        // Backlight-Test Submenue
+        menuMode = 6;
+        menuSubIndex = 0;
+        menuInitialized = true;
+        lastMenuRotary1 = rotary1Counter;
+        menuNavIgnoreUntil = now + 250;
+      } else if (menuIndex == 4) {
         // Exit
         diagActive = false;
         setLEDState(0x0000, false, false, 0);
@@ -1934,6 +1765,55 @@ void runDiagMenu() {
       return;
     }
     if (!xferPressed) lastXferPressed = false;
+    return;
+  }
+
+  // ===== BACKLIGHT SUBMENU (menuMode == 6) =====
+  if (menuMode == 6) {
+    int delta = rotary1Counter - lastMenuRotary1;
+    if (delta != 0 && (now - lastMenuNavTs) >= MENU_NAV_DEBOUNCE_MS) {
+      if (now < menuNavIgnoreUntil) {
+        lastMenuRotary1 = rotary1Counter;
+        lastMenuNavTs = now;
+        return;
+      }
+      if (delta > 0) menuSubIndex++;
+      else menuSubIndex--;
+      if (menuSubIndex < 0) menuSubIndex = 0;
+      if (menuSubIndex > 2) menuSubIndex = 2;   // Auto, Manual, ESC
+
+      lastMenuRotary1 = rotary1Counter;
+      lastMenuNavTs = now;
+      menuNavIgnoreUntil = now + ROTARY_MENU_MIN_MS;
+      lastMenuActivityTs = now;
+    }
+
+    switch (menuSubIndex) {
+      case 0: displayText("Auto  ", "brEAth"); break;
+      case 1: displayText("MANual", "rot   "); break;
+      case 2: displayText("ESC   ", "      "); break;
+    }
+
+    bool xferBl = ((lastInputState1 & BUTTON_XFER_MASK1) || (lastInputState2 & BUTTON_XFER_MASK2));
+    if (xferBl && !lastXferPressed && (now - lastXferHandledTs) >= XFER_IGNORE_MS) {
+      lastXferPressed = true;
+      lastXferHandledTs = now;
+      lastMenuActivityTs = now;
+      if (menuSubIndex == 0) {
+        runBacklightTest(false);
+        menuMode = 0;
+        menuInitialized = false;
+      } else if (menuSubIndex == 1) {
+        runBacklightTest(true);
+        menuMode = 0;
+        menuInitialized = false;
+      } else {
+        menuMode = 0;
+        menuInitialized = false;
+      }
+      return;
+    }
+    if (!xferBl) lastXferPressed = false;
     return;
   }
 
@@ -1976,7 +1856,7 @@ void runDiagMenu() {
     switch (menuSubIndex) {
       case 0: displayText("bUtton ", "tESt  "); break;
       case 1: displayText("ShIFt  ", "rEG   "); break;
-      case 2: displayText("bACK  ", "      "); break;
+      case 2: displayText("ESC   ", "      "); break;
     }
 
     // XFER to execute or go back
@@ -2063,10 +1943,10 @@ void runDiagMenu() {
     switch (menuSubIndex) {
       case 0: displayText("RUN   ", "ALL   "); break;
       case 1: displayText("dISPly", "tEst  "); break;
-      case 2: displayText("LED   ", "wALK  "); break;
+      case 2: displayText("LED   ", "rUn   "); break;
       case 3: displayText("SEG   ", "tESt  "); break;
       case 4: displayText("bright", "nESS  "); break;
-      case 5: displayText("bACK  ", "      "); break;
+      case 5: displayText("ESC   ", "      "); break;
     }
 
     // XFER to execute or go back
@@ -2097,7 +1977,7 @@ void runDiagMenu() {
       } else if (menuSubIndex == 2) {
         // LED WALK test - reuse the LED walking pattern stage from runFullDiagSequence (~5 sec)
         unsigned long t0 = millis();
-        displayText("LEd   ", "wALK  ");
+        displayText("LEd   ", "rUn   ");
         delay(1000);
         while (millis() - t0 < 5000) {
           do_led_walk_step(millis() - t0 - 1000);
@@ -2249,66 +2129,8 @@ void runFullDiagSequence() {
       diagActive = false;
     }
     diagComboWasActive = false;
-    // Reset offline message state so it shows fresh after DIAG
-    offlineMessageShown = false;
     Serial.println("DIAG:COMPLETE;");
   }
-}
-
-// Blocking helpers reused by menu submenu tests (short, user-invoked)
-void do_display_count_blocking(unsigned long dur) {
-  unsigned long t0 = millis();
-  while (millis() - t0 < dur) {
-    unsigned long rel = millis() - t0;
-    int digit = (rel / 500) % 10;
-    int dpPos = (rel / 500) % 6;
-    char leftDisplay[13] = {0};
-    char rightDisplay[13] = {0};
-    int lp = 0, rp = 0;
-    for (int i = 0; i < 6; i++) {
-      leftDisplay[lp++] = '0' + digit;
-      rightDisplay[rp++] = '0' + digit;
-      if (i == dpPos) { leftDisplay[lp++] = '.'; rightDisplay[rp++] = '.'; }
-    }
-    displayText(leftDisplay, rightDisplay);
-    delay(80);
-  }
-  displayText("      ", "      ");
-}
-
-void do_led_walk_blocking(unsigned long dur) {
-  unsigned long t0 = millis();
-  while (millis() - t0 < dur) {
-    for (int i = 0; i < 16 && (millis() - t0 < dur); i++) {
-      setLEDState(1 << i, i==0, i==1, 200);
-      delay(120);
-    }
-  }
-  setLEDState(0x0000, false, false, 0);
-}
-
-void do_segment_sweep_blocking(unsigned long dur) {
-  unsigned long t0 = millis();
-  while (millis() - t0 < dur) {
-    for (int seg = 0; seg < 8 && (millis() - t0 < dur); seg++) {
-      byte p = (1 << seg);
-      for (int dev = 0; dev < 2; dev++) for (int d = 0; d < 6; d++) lc.setRow(dev, d, p);
-      delay(150);
-    }
-  }
-  displayText("      ", "      ");
-}
-
-void do_brightness_blocking(unsigned long dur) {
-  unsigned long t0 = millis();
-  while (millis() - t0 < dur) {
-    int pos = (millis() - t0) % 2000;
-    int b = (pos < 1000) ? (pos / 67) : (255 - ((pos - 1000) / 67));
-    analogWrite(pwmBrightness, b);
-    for (int dev = 0; dev < 2; dev++) lc.setIntensity(dev, b/17);
-    delay(40);
-  }
-  setDisplayBrightness(displayBrightness);
 }
 
 // Helper functions for test steps - shared between DIAG menu and full sequence
@@ -2368,7 +2190,6 @@ void checkDiagCombo() {
   if (bootState == BOOT_RUNNING && comboActive && !diagComboWasActive) {
     bootState = BOOT_DIAG_MENU;
     diagStartTime = millis();
-    diagStage = 0;
     Serial.println("DIAG:START;");
     diagComboWasActive = true;  // Set flag immediately
   }
@@ -2383,10 +2204,15 @@ void checkDiagCombo() {
 // ---------------------- Serial Number helpers ---------------------------------
 // Generiert 8 zufällige Hex-Zeichen / Generates 8 random hex chars / สร้างอักขระฐานสิบหกแบบสุ่ม 8 ตัว
 void generateSerialNumber(char* out) {
-  // Seed from floating analog pin + micros() for better randomness
-  // Seed von unbelegtem Analog-Pin + micros() für bessere Zufälligkeit
-  // ใช้ขาอนาล็อกที่ไม่ได้ต่อ + micros() เพื่อความสุ่มที่ดีขึ้น
-  randomSeed(analogRead(A0) + analogRead(A1) + analogRead(A2) + analogRead(A3) + micros());
+  // A0..A3 sind hier ALLE belegt (MAX7219-DIN, HC165 Data/Clk/Latch) — analogRead
+  // liefert fast nur Konstanten, uebrig bleibt micros().  Deshalb zusaetzlich
+  // EEPROM-Bytes einmischen: zwei Panels, die gleichzeitig booten, sollen nicht
+  // dieselbe SN ziehen (die SN ist die Panel-Identitaet im FDC).
+  uint32_t seed = micros();
+  for (int a = 30; a < 46; a++) {
+    seed = seed * 1664525UL + 1013904223UL + EEPROM.read(a);
+  }
+  randomSeed(seed);
   const char hexChars[] = "0123456789ABCDEF";
   for (int i = 0; i < 8; i++) {
     out[i] = hexChars[random(0, 16)];
@@ -2588,14 +2414,6 @@ void setup() {
   // Initialize displays
   initDisplays();
 
-  // Initialize button LED states
-  for (int i = 0; i < 16; i++) {
-    buttonLEDStates[i].currentBrightness = 0;
-    buttonLEDStates[i].targetBrightness = 0;
-    buttonLEDStates[i].fadeStartTs = 0;
-    buttonLEDStates[i].isFading = false;
-  }
-
   // Load persisted configuration from EEPROM (if present)
   loadHWInfo();
   refreshPCBVersionFlags();
@@ -2638,7 +2456,6 @@ void setup() {
   bootFadeStart = millis();
   desiredBrightness = 0;
   applyLEDOutputs();
-  forceSendNext = true;
   maybeSendIdentStartup();
 }
 
@@ -2659,8 +2476,6 @@ void loop() {
     return;
   }
   
-  if (now < pauseUntil) return;
-  
   // Boot/version message timeout (also used by VER/IDENT) – non-blocking clear
   if (bootMessageShown && (now - bootMessageStart) >= BOOT_MESSAGE_DURATION_MS) {
     bootMessageShown = false;
@@ -2672,7 +2487,7 @@ void loop() {
     unsigned long elapsed = now - bootFadeStart;
     unsigned long totalMs = BOOT_FADE_DURATION_MS * 2;  // in + out
     if (elapsed >= totalMs) {
-      desiredBrightness = 0;
+      desiredBrightness = BL_INIT;   // Startzustand: Backlight aus, Annus gedimmt
       applyLEDOutputs();
       bootState = BOOT_RUNNING;
     } else if (elapsed < BOOT_FADE_DURATION_MS) {
@@ -2691,17 +2506,7 @@ void loop() {
   processSerialTokensFromHost();
   
   // --- DATA mode: VHF3 LED edge detection & XFER swap ---
-  bool vhf3Led = (desiredLedState & 0x0004) != 0;  // VHF3 LED = LED2 bit 2
-  if (vhf3Led && !dataMode) {
-    // VHF3 LED just turned ON → enter DATA mode, dAtA on left
-    dataMode = true;
-    dataOnLeft = true;
-    strncpy(displayLeft, " dAtA ", 6); displayLeft[6] = 0;
-    updateDisplay(DISP_LEFT, displayLeft);
-  } else if (!vhf3Led && dataMode) {
-    // VHF3 LED turned OFF → exit DATA mode
-    dataMode = false;
-  }
+  updateDataModeFromLed();
   
   if (now - lastLoopTs < LOOP_INTERVAL_MS) return;
   lastLoopTs = now;
@@ -2717,26 +2522,12 @@ void loop() {
       // dAtA moves to left, restore cached DSP2 on right
       strncpy(displayLeft, " dAtA ", 6); displayLeft[6] = 0;
       updateDisplay(DISP_LEFT, displayLeft);
-      if (lastDsp2Val[0]) {
-        int elen = 0; for (const char* p = lastDsp2Val; *p; p++) if (*p != '.') elen++;
-        int pad = 6 - elen;
-        if (pad > 0) { memset(displayRight, ' ', pad); strncpy(displayRight + pad, lastDsp2Val, 12 - pad); }
-        else { strncpy(displayRight, lastDsp2Val, 12); }
-        displayRight[11] = 0;
-        updateDisplay(DISP_RIGHT, displayRight);
-      }
+      if (lastDsp2Val[0]) renderText(DISP_RIGHT, displayRight, lastDsp2Val);
     } else {
       // dAtA moves to right, restore cached DSP1 on left
       strncpy(displayRight, " dAtA ", 6); displayRight[6] = 0;
       updateDisplay(DISP_RIGHT, displayRight);
-      if (lastDsp1Val[0]) {
-        int elen = 0; for (const char* p = lastDsp1Val; *p; p++) if (*p != '.') elen++;
-        int pad = 6 - elen;
-        if (pad > 0) { memset(displayLeft, ' ', pad); strncpy(displayLeft + pad, lastDsp1Val, 12 - pad); }
-        else { strncpy(displayLeft, lastDsp1Val, 12); }
-        displayLeft[11] = 0;
-        updateDisplay(DISP_LEFT, displayLeft);
-      }
+      if (lastDsp1Val[0]) renderText(DISP_LEFT, displayLeft, lastDsp1Val);
     }
   }
   
