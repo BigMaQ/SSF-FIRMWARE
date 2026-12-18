@@ -1,0 +1,16 @@
+[Unit]
+Description=FDC OTA-Update (sucht im oeffentlichen Repo nach Client-Updates)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# root: schreibt nach /opt/fdc und startet die Dienste neu.
+ExecStart=/usr/bin/python3 /opt/fdc/tools/ota_update.py
+Restart=always
+RestartSec=60
+# Erster Lauf erst, wenn das Netz wirklich steht (sonst Fehlmeldung im Popup).
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do ping -c1 -W1 1.1.1.1 >/dev/null 2>&1 && exit 0; sleep 2; done; exit 0'
+
+[Install]
+WantedBy=multi-user.target

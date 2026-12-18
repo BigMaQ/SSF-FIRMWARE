@@ -1,0 +1,21 @@
+[Unit]
+Description=FDC Panel Viewer (GlassOut -> Display)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ssf
+Group=ssf
+Environment=DISPLAY=:0
+Environment=QT_QPA_PLATFORM=xcb
+Environment=QT_LOGGING_RULES=qt.qpa.*=false
+ExecStartPre=/opt/fdc/wait-for-x.sh
+ExecStart=/usr/bin/python3 /opt/fdc/tools/panel_viewer.py --layout /etc/fdc/panels.json
+Restart=always
+RestartSec=5
+# Kein Bildschirmschoner, kein Standby - der Dienst ist die Anzeige
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

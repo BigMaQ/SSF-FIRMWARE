@@ -1,0 +1,17 @@
+[Unit]
+Description=FDC Auto-Power-off (Anzeige-Client)
+# Nach dem Netzwerk: erst wenn Verbindungen stehen, ist "kein Stream" aussagekraeftig.
+After=network-online.target NetworkManager.service fdc-agent.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# root, weil am Ende systemctl poweroff gerufen wird
+ExecStart=/usr/bin/python3 /opt/fdc/tools/power_idle.py
+Restart=always
+RestartSec=30
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

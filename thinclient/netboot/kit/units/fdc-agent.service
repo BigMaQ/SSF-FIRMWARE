@@ -1,0 +1,17 @@
+[Unit]
+Description=FDC Panel Agent (Fernkonfiguration durch den FDC)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ssf
+Group=ssf
+ExecStart=/usr/bin/python3 /opt/fdc/tools/panel_agent.py \
+    --config /etc/fdc/panels.json --token /etc/fdc/agent.token \
+    --unit fdc-panel --port 8790
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
