@@ -17,3 +17,18 @@ source/isis/.pio-venv/
 source/isis/.platformio/
 source/isis/*.pyc
 source/isis/__pycache__/
+
+# Archiv: alte Quellen (_OLD, MIP_v2, ADIRS_DIAG), Dev-Werkzeuge (isis_sim),
+# Backups und Altlasten.  Bleibt auf der Freigabe, wird NICHT gepusht.
+# fwbuild macht am Ende "git add ." - ohne diese Zeile wandert alles wieder rein.
+Archiv/
+
+# Build-Artefakte (auch wenn mal ausserhalb von _build/ erzeugt)
+*.o
+*.d
+*.a
+*.elf
+*.bak
+*.bak-*
+__pycache__/
+
