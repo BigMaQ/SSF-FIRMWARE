@@ -14,6 +14,9 @@
 //
 #include "imgstream.h"
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
 #include <Arduino.h>
 #include <JPEGDEC.h>
 #include <WiFi.h>
@@ -30,7 +33,10 @@ constexpr uint16_t STREAM_PORT      = 5007;
 constexpr size_t   HDR_LEN          = 21;     // siehe Spec Abschnitt 4
 constexpr size_t   MAX_CHUNKS       = 128;    // 128 * 1200 = 153600 Byte
 constexpr uint32_t FRAME_TIMEOUT_MS = 200;    // unvollstaendig -> verwerfen
-constexpr uint32_t WATCHDOG_MS      = 500;    // kein Bild -> lokal zeichnen
+// 2 s statt 500 ms: bei 6-8 fps mit Funkaussetzern fiel das Panel sonst im
+// Sekundentakt aufs lokale Zeichnen zurueck und flackerte zwischen Stream und
+// ISIS-Grafik hin und her ("zwei Anzeigen kaempfen").
+constexpr uint32_t WATCHDOG_MS      = 2000;   // kein Bild/Chunk -> lokal zeichnen
 
 WiFiUDP g_udp;
 bool    g_started   = false;
@@ -58,7 +64,32 @@ uint16_t g_h         = 0;
 uint32_t g_crc       = 0;
 uint32_t g_len       = 0;      // bereits angekommene Nutzlast-Bytes
 uint64_t g_seen[2]   = {0, 0}; // Bitmap der Chunks (bis 128)
-uint32_t g_lastChunk = 0;
+volatile uint32_t g_lastChunk = 0;   // Task schreibt, Hauptloop liest (Watchdog)
+// Sekunden-Zaehler fuer die Diagnosezeile: ohne die sieht man nur "Modus an" und
+// raetselt, ob Chunks ankommen, die CRC kippt oder JPEGDEC scheitert.
+uint32_t g_dbgChunks   = 0;
+uint32_t g_dbgComplete = 0;
+uint32_t g_dbgDecFail  = 0;
+uint32_t g_dbgDropped  = 0;
+uint32_t g_dbgBadCrc   = 0;
+uint32_t g_dbgStaged   = 0;
+
+// Doppelpuffer + Empfangs-Task -----------------------------------------------
+// Das Dekodieren samt LCD-Push kostet ~100 ms (460 KB ueber SPI). Laeuft der
+// Empfang im selben Loop, ist der UDP-Puffer in dieser Zeit voll und rund 90 %
+// der Chunks verfallen. Also: Core 0 pumpt nur Chunks und reassembliert, der
+// Hauptloop dekodiert das fertige Bild aus dem zweiten Puffer.
+// Drei Zeiger, kein Kopieren: der Empfangs-Task reassembliert in `g_rx`, gibt den
+// fertigen Puffer per Zeigertausch an den Hauptloop (`g_draw`) und bekommt den
+// freigegebenen zurueck (`g_frei`). Ein memcpy von 20-40 kB im kritischen
+// Abschnitt sperrt auf Core 0 die Interrupts fuer Millisekunden - genau so wurde
+// das WLAN taub und 90 % der Chunks gingen verloren.
+uint8_t *g_rx     = nullptr;   // Reassembly-Ziel (nur Task)
+uint8_t *g_draw   = nullptr;   // fertig, wartet auf den Hauptloop
+uint8_t *g_frei   = nullptr;   // frei fuer die naechste Reassembly
+size_t   g_drawLen = 0;
+portMUX_TYPE g_jobMux = portMUX_INITIALIZER_UNLOCKED;
+TaskHandle_t g_rxTask = nullptr;
 
 JPEGDEC g_jpg;
 
@@ -204,14 +235,15 @@ void handleChunk(const uint8_t *d, int n, uint32_t nowMs)
     const size_t   plen  = (size_t)(n - (int)HDR_LEN);
 
     if (cnt == 0 || cnt > MAX_CHUNKS || idx >= cnt) return;
+    g_dbgChunks++;
     if (!(flags & 0x01)) return;  // nur JPEG
 
     const size_t off = (size_t)idx * IMGSTREAM_CHUNK_PAYLOAD;
-    if (off + plen > IMGSTREAM_MAX_JPEG) return;
+    if (off + plen > IMGSTREAM_MAX_JPEG || g_rx == nullptr) return;
 
     // Neuer Frame oder Luecke erkannt -> alten Rest verwerfen.
     if (!g_have || frame != g_frameId) {
-        if (g_have) g_dropped++;
+        if (g_have) { g_dropped++; g_dbgDropped++; }
         resetFrame();
         g_have    = true;
         g_frameId = frame;
@@ -221,7 +253,7 @@ void handleChunk(const uint8_t *d, int n, uint32_t nowMs)
         g_crc     = crc;
     }
 
-    memcpy(&g_jpeg[off], d + HDR_LEN, plen);
+    memcpy(&g_rx[off], d + HDR_LEN, plen);
     const uint64_t bit = 1ULL << (idx & 63);
     if (!(g_seen[idx >> 6] & bit)) {
         g_seen[idx >> 6] |= bit;
@@ -230,24 +262,77 @@ void handleChunk(const uint8_t *d, int n, uint32_t nowMs)
     g_lastChunk = nowMs;
 
     if (!frameComplete()) return;
+    g_dbgComplete++;
 
     // Gesamtlaenge ist die Summe der angekommenen Nutzlasten (die letzte
     // Chunk-Laenge ist kuerzer als IMGSTREAM_CHUNK_PAYLOAD, deshalb nicht
     // idx*1200+plen).
     const size_t total = g_len;
 
-    const uint32_t crcIst = crc32Of(g_jpeg, total);
+    const uint32_t crcIst = crc32Of(g_rx, total);
     if (crcIst != g_crc) {
         g_badCrc++;
+        g_dbgBadCrc++;
         g_dropped++;
+        g_dbgDropped++;
         resetFrame();
         return;
     }
 
-    if (!decodeAndShow(g_jpeg, total)) {
+    // Bild ist komplett und CRC-geprueft -> Puffer per Zeigertausch abgeben.
+    // Der kritische Abschnitt enthaelt nur drei Zuweisungen; kopiert wird nichts.
+    bool abgegeben = false;
+    portENTER_CRITICAL(&g_jobMux);
+    if (g_frei != nullptr) {
+        g_draw    = g_rx;          // fertiges Bild
+        g_drawLen = total;
+        g_rx      = g_frei;        // weiter mit dem freien Puffer
+        g_frei    = nullptr;       // der Hauptloop gibt ihn nach dem Zeichnen zurueck
+        abgegeben = true;
+    }
+    portEXIT_CRITICAL(&g_jobMux);
+
+    if (abgegeben) {
+        g_dbgStaged++;
+    } else if (g_jpeg != nullptr) {
+        // Kein freier Puffer (Hauptloop zeichnet noch): Bild verwerfen - das
+        // naechste kommt in 120 ms. Kein Warten, kein Kopieren.
         g_dropped++;
+        g_dbgDropped++;
     }
     resetFrame();
+}
+
+// Empfangs-Task (Core 0): nur Chunks holen und zusammensetzen.
+void imgRxTask(void *arg)
+{
+    (void)arg;
+    uint32_t letzterChunk = 0;
+    for (;;) {
+        if (netOtaInProgress()) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        const uint32_t now = millis();
+        int size = g_udp.parsePacket();
+        if (size > 0) {
+            while (size > 0) {
+                uint8_t buf[HDR_LEN + IMGSTREAM_CHUNK_PAYLOAD];
+                const int n = g_udp.read(buf, sizeof(buf));
+                if (n > 0) handleChunk(buf, n, now);
+                size = g_udp.parsePacket();
+            }
+            letzterChunk = now;
+            continue;              // sofort weiter nachsehen, kein Delay
+        }
+        // Unvollstaendige Frames verfallen (das naechste Bild kommt in ~120 ms).
+        if (g_have && (uint32_t)(now - g_lastChunk) > FRAME_TIMEOUT_MS) {
+            g_dropped++;
+            g_dbgDropped++;
+            resetFrame();
+        }
+        vTaskDelay(1);             // 1 ms schlafen, statt busy zu warten
+    }
 }
 
 }  // namespace
@@ -270,6 +355,28 @@ bool imgstreamBegin()
     }
     memset(g_fb, 0, (size_t)IMGSTREAM_PANEL_W * IMGSTREAM_PANEL_H * 2);
 
+    // Zwei JPEG-Puffer: einer wird reassembliert, einer gezeichnet. Getauscht wird
+    // nur der Zeiger (siehe handleChunk) - Kopieren im kritischen Abschnitt macht
+    // den WLAN-Empfang taub.
+    uint8_t *pufferA = (uint8_t *)heap_caps_malloc(IMGSTREAM_MAX_JPEG,
+                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint8_t *pufferB = (uint8_t *)heap_caps_malloc(IMGSTREAM_MAX_JPEG,
+                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (pufferA && pufferB) {
+        g_rx   = pufferA;
+        g_frei = pufferB;
+        g_draw = nullptr;
+    } else {
+        // Nur ein Puffer: dann reassembliert und zeichnet derselbe Loop (langsamer,
+        // aber nie ein schwarzer Schirm).
+        if (pufferA) heap_caps_free(pufferA);
+        if (pufferB) heap_caps_free(pufferB);
+        g_rx   = g_jpeg;
+        g_frei = nullptr;
+        g_draw = nullptr;
+        Serial.println("[IMG] nur ein Puffer - Empfang und Zeichnen im selben Takt");
+    }
+
     if (!g_udp.begin(STREAM_PORT)) {
         Serial.printf("[IMG] UDP %u belegt - Bildstrom aus\n", (unsigned)STREAM_PORT);
         return false;
@@ -278,6 +385,12 @@ bool imgstreamBegin()
     Serial.printf("[IMG] Bildstrom bereit: UDP %u, %.0f KB Framebuffer in PSRAM\n",
                   (unsigned)STREAM_PORT,
                   (double)((size_t)IMGSTREAM_PANEL_W * IMGSTREAM_PANEL_H * 2) / 1024.0);
+
+    // Empfang auf Core 0, Zeichnen bleibt im Hauptloop (Core 1, LCD/SPI).
+    if (g_rxTask == nullptr) {
+        xTaskCreatePinnedToCore(imgRxTask, "imgrx", 6144, nullptr, 4, &g_rxTask, 0);
+        Serial.println("[IMG] Empfangs-Task auf Core 0 gestartet");
+    }
     return true;
 }
 
@@ -291,18 +404,29 @@ void imgstreamService(uint32_t nowMs)
     // und laeuft nach dem Update weiter.
     if (netOtaInProgress()) return;
 
-    // Unvollstaendige Frames verfallen - das naechste Bild kommt in ~50 ms.
-    if (g_have && (uint32_t)(nowMs - g_lastChunk) > FRAME_TIMEOUT_MS) {
-        g_dropped++;
-        resetFrame();
+    // Fertiges Bild aus dem Doppelpuffer holen. Der Empfang selbst laeuft im
+    // Task auf Core 0 - dieser Aufruf kostet ~100 ms (JPEG + 460 KB SPI-Push)
+    // und darf deshalb nicht auch noch die Chunks abholen.
+    uint8_t *bild   = nullptr;
+    size_t   laenge = 0;
+    portENTER_CRITICAL(&g_jobMux);
+    if (g_draw != nullptr) {
+        bild      = g_draw;
+        laenge    = g_drawLen;
+        g_draw    = nullptr;
     }
+    portEXIT_CRITICAL(&g_jobMux);
 
-    int size = g_udp.parsePacket();
-    while (size > 0) {
-        uint8_t buf[HDR_LEN + IMGSTREAM_CHUNK_PAYLOAD];
-        const int n = g_udp.read(buf, sizeof(buf));
-        if (n > 0) handleChunk(buf, n, nowMs);
-        size = g_udp.parsePacket();
+    if (bild != nullptr && laenge) {
+        if (!decodeAndShow(bild, laenge)) {
+            g_dropped++;
+            g_dbgDropped++;
+            g_dbgDecFail++;
+        }
+        // Puffer zurueckgeben, damit der Task weiter reassemblieren kann.
+        portENTER_CRITICAL(&g_jobMux);
+        g_frei = bild;
+        portEXIT_CRITICAL(&g_jobMux);
     }
 
     // fps einmal pro Sekunde ausrechnen
@@ -310,10 +434,16 @@ void imgstreamService(uint32_t nowMs)
         g_fps     = g_fpsCount;
         g_fpsCount = 0;
         g_fpsMark = nowMs;
-        if (g_mode && g_fps) {
-            Serial.printf("[IMG] %u fps, decode %u ms, %ux%u, verworfen %u (crc %u)\n",
-                          (unsigned)g_fps, (unsigned)g_decodeMs, (unsigned)g_lastW,
-                          (unsigned)g_lastH, (unsigned)g_dropped, (unsigned)g_badCrc);
+        // Immer berichten, wenn der Bildstrom-Modus an ist: "0 fps | chunks 0" heisst
+        // "es kommt nichts an", "chunks 200, crc 0, komplett 0" heisst "Chunks reissen
+        // ab" und "crc > 0" heisst "Schrittweite/Format passt nicht".
+        if (g_mode) {
+            Serial.printf("[IMG] %u fps | chunks %u, komplett %u, uebergeben %u, crc-fehler %u, "
+                          "decode-fehler %u, verworfen %u | decode %u ms, %ux%u\n",
+                          (unsigned)g_fps, (unsigned)g_dbgChunks, (unsigned)g_dbgComplete,
+                          (unsigned)g_dbgStaged, (unsigned)g_dbgBadCrc, (unsigned)g_dbgDecFail,
+                          (unsigned)g_dbgDropped, (unsigned)g_decodeMs, (unsigned)g_w, (unsigned)g_h);
+            g_dbgChunks = g_dbgComplete = g_dbgStaged = g_dbgBadCrc = g_dbgDecFail = g_dbgDropped = 0;
         }
     }
 }
@@ -321,7 +451,12 @@ void imgstreamService(uint32_t nowMs)
 bool imgstreamActive(uint32_t nowMs)
 {
     if (!g_mode || !g_started) return false;
-    return (uint32_t)(nowMs - g_lastShow) <= WATCHDOG_MS;
+    // Solange wenigstens Chunks ankommen, bleibt das Panel im Bildstrom-Modus: das
+    // zuletzt gezeichnete Bild stehen lassen ist besser als zwischen Stream und
+    // ISIS-Grafik zu flackern. Erst wenn 2 s gar nichts mehr kommt, uebernimmt
+    // wieder das lokale Zeichnen.
+    if ((uint32_t)(nowMs - g_lastShow) <= WATCHDOG_MS) return true;
+    return (uint32_t)(nowMs - g_lastChunk) <= WATCHDOG_MS;
 }
 
 void imgstreamSetMode(bool on)

@@ -23,8 +23,8 @@ const int backlightPWM = 3;
 const int annunPWM     = 6;
 
 // --- Panel identification ---
-const char* PANEL_IDENT = "ACP 1 CPT, v2.5 MAQ";
-const char  FW_VERSION[] = "2.5";   // wird von fwbuild fuer den Hex-Namen gelesen
+const char* PANEL_IDENT = "ACP 1 CPT, v2.6 MAQ";
+const char  FW_VERSION[] = "2.6";   // wird von fwbuild fuer den Hex-Namen gelesen
 const char  PANEL_SN_PREFIX[] = "ACP-";
 unsigned long pauseUntil = 0;
 
@@ -369,12 +369,15 @@ void readShiftRegisters(uint8_t &in1, uint8_t &in2) {
 
 // --- Serial IDENT / state ---
 void sendIdentAndState() {
+  // Format: IDENT:<Name>, v<FW> MAQ, HWREV:<n>, SN:<SN>;STATE:RUNNING;
+  // HWREV steht bewusst direkt hinter der FW — der FDC liest es per Regex aus der
+  // ganzen Zeile und blendet es aus dem Kopf aus (serialmgmt.parse_ident_details).
   Serial.print("IDENT:"); Serial.print(PANEL_IDENT);
+  Serial.print(", HWREV:"); Serial.print(hwRevision);
   if (CFG_SERIAL_NUMBER[0] != 0) {
     Serial.print(", SN:"); Serial.print(PANEL_SN_PREFIX); Serial.print(CFG_SERIAL_NUMBER);
   }
   Serial.print(";STATE:RUNNING;");
-  Serial.print("HWREV:"); Serial.print(hwRevision); Serial.print(";");
   Serial.println();
 }
 
@@ -485,6 +488,15 @@ static void handleToken(char *tok) {
     }
     if (ieq(tok, "HWREV")) {
       Serial.print("HWREV:"); Serial.print(hwRevision); Serial.println(";");
+      return;
+    }
+    if (ieq(tok, "PCB")) {
+      // Der FDC fragt die PCB-Version mit "PCB\n" ab und erwartet "PCB:vX.Y ;"
+      Serial.print("PCB:");
+      char* sp = strchr(CFG_PCB_VERSION, ' ');
+      if (sp && *(sp + 1)) { Serial.print("v"); Serial.print(sp + 1); }
+      else { Serial.print(CFG_PCB_VERSION); }
+      Serial.println(" ;");
       return;
     }
     if (ieq(tok, "REQ")) { forceSendNext = true; return; }
@@ -674,7 +686,12 @@ void setup() {
 
 // --- Main Loop ---
 void loop() {
-  wdt_reset();
+  // Der Arduino-Core loest den Bootloader-Reset ueber den Watchdog aus: bei einem
+  // 1200-Baud-Touch mit DTR=low armt er selbst WDTO_120MS.  Fuettern wir den WDT
+  // in diesem Zustand weiter, kommt der Reset nie und avrdude findet keinen
+  // Bootloader (Symptom: butterfly_recv failed / "Kein Upload-Port gefunden").
+  // Deshalb genau dann nicht nachfuettern.
+  if (!(Serial.baud() == 1200 && !Serial.dtr())) wdt_reset();
   unsigned long now = millis();
   if (now < pauseUntil) return;
 
