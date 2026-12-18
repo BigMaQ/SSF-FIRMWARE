@@ -97,8 +97,21 @@ function Sync-SketchFolders {
         if (Test-Path $destFile) { $destHash = (Get-FileHash $destFile -Algorithm MD5).Hash }
         
         if ($srcHash -ne $destHash) {
-            Copy-Item $srcFile $destFile -Force
-            Write-Host "  + Synced: $($p.Key)" -ForegroundColor Green
+            # Schutz: die flache Datei ist die SSOT und ueberschreibt den Sketch-Ordner.
+            # Steht der Ordner auf einer NEUEREN Version als die flache Datei, wuerde der
+            # Sync echte Arbeit vernichten (18.12.2026: RMP-2.0-Quelle im Ordner mit der
+            # alten 1.7-Flachdatei ueberschrieben, danach wurde 1.7 gebaut/gepusht).
+            $vFlat = Get-InoVersion $srcFile
+            $vDest = Get-InoVersion $destFile
+            $neu = $false
+            try { $neu = ([version]$vDest) -gt ([version]$vFlat) } catch { $neu = $false }
+            if ($neu) {
+                Write-Host "  ! $($p.Key): Ordner ist NEUER (v$vDest) als die flache Datei (v$vFlat) - Sync UEBERSPRUNGEN" -ForegroundColor Red
+                Write-Host "    Erst source\$($p.FlatFile) auf v$vDest ziehen (flache Datei ist die SSOT)." -ForegroundColor Red
+            } else {
+                Copy-Item $srcFile $destFile -Force
+                Write-Host "  + Synced: $($p.Key)" -ForegroundColor Green
+            }
         } else {
             Write-Host "  . $($p.Key) up-to-date" -ForegroundColor DarkGray
         }
