@@ -1,0 +1,4 @@
+# --- FDC Panel-Client: X auf tty1 starten ---
+if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
+    exec startx /home/ssf/.xinitrc -- -keeptty vt1 >/dev/null 2>&1
+fi

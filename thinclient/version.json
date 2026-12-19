@@ -1,0 +1,117 @@
+{
+  "version": "0.12.32",
+  "datum": "2026-11-18",
+  "hinweis": "Meldungen drehen mit: SYSTEMS UNAVAIL, Einrichtungs-Hinweis und Diag-Tafel wurden bisher waagerecht gezeichnet, obwohl das Bild gedreht war - auf einem gedreht eingestellten Panel (z.B. schief verbautes ECAM) lagen sie quer",
+  "dateien": [
+    {
+      "pfad": "infra/__init__.py",
+      "sha256": "e58753c304283fa99a141fbf695d7625fe5c64930ba147ae9f3fa96f55d6295d",
+      "bytes": 14
+    },
+    {
+      "pfad": "infra/panel_stream.py",
+      "sha256": "46df3d4b35b43d09d65db3311b4cc912768fc6d22d66f00fab20a16ea06863ed",
+      "bytes": 44826
+    },
+    {
+      "pfad": "tools/panel_viewer.py",
+      "sha256": "fc3efa4f1d2b1951f576946c6e108b2c0112c723b8802c80a247c54818fec9b1",
+      "bytes": 68938
+    },
+    {
+      "pfad": "tools/panel_agent.py",
+      "sha256": "11d9730c175636bacfe429fdbc40f80187e78c5c852bf5bf62ac0668796f77f6",
+      "bytes": 49425
+    },
+    {
+      "pfad": "tools/panel_diag.py",
+      "sha256": "d931c189820890dc1b5e4e260c0823860485937af8a0efa95d5502590e5a3920",
+      "bytes": 36081
+    },
+    {
+      "pfad": "tools/panel_grab.py",
+      "sha256": "1eabd66153941d24a95f010ba0b352f049a5b87f8759f4bf39b23d742098b0e1",
+      "bytes": 2194
+    },
+    {
+      "pfad": "tools/wlan_setup.py",
+      "sha256": "3e5027c5832009c7a80f5ccc0c85c868c478af6b3180393d03f5971c63d12ecd",
+      "bytes": 32378
+    },
+    {
+      "pfad": "tools/ota_update.py",
+      "sha256": "23c728ba42c98b9717db600a39da2551bcba715135a56d34a16e9aba3d43c9cc",
+      "bytes": 37298
+    },
+    {
+      "pfad": "tools/geraet_ident.py",
+      "sha256": "ee55c1a8f0d9c2bf8783aac02a877ff01b3a5a14f89778ab873b6c65e93b7433",
+      "bytes": 11933
+    },
+    {
+      "pfad": "tools/power_idle.py",
+      "sha256": "3158974aa4e25abe8279e56193b6a21dfe2a055f45e31a407bfea99b93831bdf",
+      "bytes": 16878
+    },
+    {
+      "pfad": "tools/os_update.py",
+      "sha256": "179cfad257031cbe6980a6b84fc926b9c0dd85c06811de0dfe2874a120f10ac1",
+      "bytes": 10092
+    },
+    {
+      "pfad": "tools/panel_lang.py",
+      "sha256": "d2eab274c5121b5d1ecbe3a7d4e142017f7cc9ec27576b5a4e9c4f80313fb22d",
+      "bytes": 15863
+    },
+    {
+      "pfad": "tools/panel_selfcheck.py",
+      "sha256": "83cea2cfe1163cbc754b9104e3c7dd0c12b332ef7a0e3c264a7a2cbb49bdd7a0",
+      "bytes": 15336
+    },
+    {
+      "pfad": "wait-for-x.sh",
+      "sha256": "4d878462bd1aeac96fc13d68ee61a4aa57fd68f50d95e8506e1e7a047a93d471",
+      "bytes": 364
+    },
+    {
+      "pfad": "serial-erzeugen.sh",
+      "sha256": "c33681cd449778f5242b4cb53d5fb85dd3de9120c1e834188b509c0bb5af9187",
+      "bytes": 2001
+    },
+    {
+      "pfad": "clock-fix.sh",
+      "sha256": "1606600121b9514c29d89c62563040359a44afb476fdcffb2ca31ec95ab0c0a1",
+      "bytes": 806
+    },
+    {
+      "pfad": "tools/clock_sync.py",
+      "sha256": "79cce6b0595c0c20eef69a8a60a1181ecf0b8106f1aeba02fca78d5855912f9f",
+      "bytes": 4786
+    },
+    {
+      "pfad": "units/fdc-clock.service",
+      "sha256": "fc5fce8cb350110b8780ddd50a8a336bf9497fcee0c23bed12bda869386b6e32",
+      "bytes": 663
+    },
+    {
+      "pfad": "units/fdc-ident.service",
+      "sha256": "7dcb10c19ccb49e1e965bbd2b40433365f2f916eb6018be357018e6b1ce67cf3",
+      "bytes": 759
+    },
+    {
+      "pfad": "units/fdc-rechte.service",
+      "sha256": "568869885b8439f25e5ba2c85df4a8e0e690ffa68ffe6b224a827c6da8093dac",
+      "bytes": 748
+    },
+    {
+      "pfad": "timesyncd.conf",
+      "sha256": "c35c8307105ed088b212d705a847d5ce899bf3213de049cf1116c15d32edd620",
+      "bytes": 950
+    },
+    {
+      "pfad": "firstboot.sh",
+      "sha256": "79241c55ed7b2a135f9293506a83c3a75bdbca2c0899cb80d831b9be04c0e9de",
+      "bytes": 13321
+    }
+  ]
+}

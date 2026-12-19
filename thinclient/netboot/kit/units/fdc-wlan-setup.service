@@ -1,0 +1,17 @@
+[Unit]
+Description=FDC WLAN-Einrichtung (Einrichtungs-AP + Seite fuer das Handy)
+# Der Agent ist der Hauptdienst; das Setup läuft daneben und darf ihn nie blockieren.
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+# root nötig: nmcli legt einen Access Point an (AP-Modus, DHCP/DNS).
+ExecStart=/usr/bin/python3 /opt/fdc/tools/wlan_setup.py --port 80
+Restart=always
+RestartSec=5
+# Kein Start ohne NetworkManager — sonst läuft der Einrichtungsmodus ins Leere.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do nmcli -t -f STATE general >/dev/null 2>&1 && exit 0; sleep 1; done; exit 0'
+
+[Install]
+WantedBy=multi-user.target

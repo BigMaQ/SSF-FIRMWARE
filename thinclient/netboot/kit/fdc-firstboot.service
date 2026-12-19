@@ -1,0 +1,24 @@
+[Unit]
+# Erster Start nach der Installation: Netz, Pakete, Basisinstall aus GitLab,
+# Updates, Neustart. Danach meldet sich der Client im Beacon-Modus und zeigt
+# „Bitte Panel im FDC einrichten", bis das FDC ihn zuordnet.
+Description=FDC Client: Einrichtung beim ersten Start
+# Netzwerk ist Pflicht — ohne kommt der Rest nicht weit.
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+# Einmalig: Marker-Datei wird am Ende gesetzt (bei Fehler absichtlich nicht,
+# dann versucht es der nächste Start erneut).
+ConditionPathExists=!/var/lib/fdc/.firstboot-done
+
+[Service]
+Type=oneshot
+# root: apt, systemd-Units installieren, Neustart
+ExecStart=/opt/fdc/firstboot.sh
+# Nicht ewig am Netz hängen: das Skript selbst wartet bis zu 30 min auf WLAN.
+TimeoutStartSec=45min
+RemainAfterExit=yes
+# Kein Restart-Hämmern: bei Fehler erst beim nächsten Boot wieder
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

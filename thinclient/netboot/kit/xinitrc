@@ -1,0 +1,10 @@
+#!/bin/sh
+# X-Sitzung des Panel-Clients: nichts außer Bildschirmschoner abschalten.
+# Der eigentliche Viewer läuft als systemd-Dienst (fdc-panel).
+xset s off
+xset -dpms
+xset s noblank
+# Mauszeiger ausblenden, sobald er sich nicht bewegt
+unclutter -idle 0.5 -root &
+# Sitzung offen halten, damit der X-Server lebt
+while true; do sleep 3600; done
