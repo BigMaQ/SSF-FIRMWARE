@@ -6,6 +6,27 @@
 
 #include <EEPROM.h>
 #include <avr/wdt.h>
+
+// --- Reset-Grund (Befund 20.12.: ACP startet sporadisch neu, auch bei IDENT/VER) ---
+// MCUSR muss VOR dem Quittieren gelesen werden; der Grund geht in die IDENT-Zeile
+// ("RST:WDT;" = Watchdog, "BOR" = Spannungsabfall, "EXT" = Reset-Pin/Anlauf).
+// Der FDC-Parser teilt an ';' — ein zusaetzliches Token stoert ihn nicht.
+uint8_t resetGrund = 0;
+
+static const char* resetGrundText() {
+  if (resetGrund & _BV(WDRF)) return "WDT";
+  if (resetGrund & _BV(BORF)) return "BOR";
+  if (resetGrund & _BV(EXTRF)) return "EXT";
+  if (resetGrund & _BV(PORF)) return "POR";
+  return "?";
+}
+
+// WDT fuettern — ausser im 1200-Baud-Touch mit DTR=low, da will der Arduino-Core
+// selbst neu starten (Bootloader).  Als Funktion, weil der Aufruf jetzt an zwei
+// Stellen steht (loop + im Serien-Leselauf, der sonst sekundenlang laufen kann).
+static inline void wdtFuettern() {
+  if (!(Serial.baud() == 1200 && !Serial.dtr())) wdt_reset();
+}
 #include <string.h>
 
 // --- Pins ---
@@ -377,7 +398,9 @@ void sendIdentAndState() {
   if (CFG_SERIAL_NUMBER[0] != 0) {
     Serial.print(", SN:"); Serial.print(PANEL_SN_PREFIX); Serial.print(CFG_SERIAL_NUMBER);
   }
-  Serial.print(";STATE:RUNNING;");
+  Serial.print(";STATE:RUNNING;RST:");
+  Serial.print(resetGrundText());
+  Serial.print(";");
   Serial.println();
 }
 
@@ -536,6 +559,9 @@ static void handleToken(char *tok) {
 
 void processSerialTokensFromHost() {
   while (Serial.available()) {
+    // Streamt der Host dauerhaft (Testmodus), bleibt diese Schleife laufen —
+    // ohne Fuettern hier laeuft der WDT (2 s) ab und das Panel startet neu.
+    wdtFuettern();
     char c = (char)Serial.read();
     if (c == '\r') continue;
     if (c == '\n') c = ';';
@@ -661,6 +687,7 @@ void bootShowUpdate() {
 
 // --- Setup ---
 void setup() {
+  resetGrund = MCUSR;  // VOR dem Quittieren lesen — landet in der IDENT-Zeile
   MCUSR = 0;           // Reset-Grund quittieren, sonst bleibt der WDT aktiv
   wdt_disable();
   Serial.begin(115200);
@@ -690,8 +717,8 @@ void loop() {
   // 1200-Baud-Touch mit DTR=low armt er selbst WDTO_120MS.  Fuettern wir den WDT
   // in diesem Zustand weiter, kommt der Reset nie und avrdude findet keinen
   // Bootloader (Symptom: butterfly_recv failed / "Kein Upload-Port gefunden").
-  // Deshalb genau dann nicht nachfuettern.
-  if (!(Serial.baud() == 1200 && !Serial.dtr())) wdt_reset();
+  // Deshalb genau dann nicht nachfuettern (siehe wdtFuettern()).
+  wdtFuettern();
   unsigned long now = millis();
   if (now < pauseUntil) return;
 
