@@ -1,6 +1,6 @@
 {
   "version": "0.12.33",
-  "datum": "2026-12-19",
+  "datum": "2026-12-20",
   "hinweis": "WLAN vom FDC einstellen, Netzverlust-Meldung, Abschalt-Notnagel",
   "dateien": [
     {
@@ -110,8 +110,8 @@
     },
     {
       "pfad": "firstboot.sh",
-      "sha256": "27cb52e686ec59e224d69493703373185374cff13848733645ed3431395fc38a",
-      "bytes": 13616
+      "sha256": "966ffebd509ec2826161e060bf2f83d29fdf8123c436267035edb7c781af083f",
+      "bytes": 15895
     }
   ]
 }

@@ -121,6 +121,50 @@ python3 -c 'import websocket' 2>/dev/null || echo "WARNUNG: websocket-Modul fehl
 python3 -c 'import PySide6, PySide6.QtWidgets; print("PySide6", PySide6.__version__)' \
     || echo "WARNUNG: PySide6 nicht importierbar"
 
+# --- 2b. WLAN-Firmware: Dongles brauchen non-free-firmware -------------------
+# Die Installation laeuft ueber LAN (die Firmware der Realtek-NIC steckt im
+# Netzboot-Initrd). Fuer den Betrieb per WLAN brauchen die USB-Dongles ihre
+# Firmware — die liegt in non-free-firmware und wurde bisher NIRGENDS
+# installiert (im Preseed steht apt-setup/non-free auf false). Ohne sie gibt es
+# kein wlan0, und im Log steht "direct firmware load ... failed".
+schritt "WLAN-Firmware (non-free-firmware)"
+nonfree_firmware_sichern() {
+    # deb822 (Debian 12/13: /etc/apt/sources.list.d/debian.sources)
+    for f in /etc/apt/sources.list.d/*.sources; do
+        [ -f "$f" ] || continue
+        grep -q '^Components:.*non-free-firmware' "$f" && continue
+        sed -i -E 's/^(Components:.*[^[:space:]])[[:space:]]*$/\1 non-free-firmware/' "$f" || true
+    done
+    # klassische sources.list
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+        [ -f "$f" ] || continue
+        grep -q 'non-free-firmware' "$f" && continue
+        sed -i -E 's/^(deb(-src)?[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+.*)$/\1 non-free-firmware/' "$f" || true
+    done
+}
+nonfree_firmware_sichern
+$APT update || echo "WARNUNG: apt update mit Fehlern"
+for paket in firmware-linux-nonfree firmware-misc-nonfree; do
+    dpkg-query -W -f='${Status}' "$paket" 2>/dev/null | grep -q 'install ok installed' && continue
+    $APT install "$paket" || echo "  WARNUNG: $paket nicht installierbar (non-free-firmware in den Quellen?)"
+done
+if [ -d /lib/firmware ]; then
+    echo "  Firmware-Dateien unter /lib/firmware: $(find /lib/firmware -type f 2>/dev/null | wc -l)"
+fi
+# Ein Treiber, der beim Boot OHNE Firmware geladen wurde, holt sie nicht von
+# selbst nach: Modul einmal entladen und das Geraet neu anproben lassen.
+for modul in rt2800usb rtl8xxxu rtw88_core rtw89_core mt7601u mt76x0u mt76x2u \
+             brcmfmac ath9k_htc; do
+    if lsmod 2>/dev/null | grep -q "^$modul "; then
+        modprobe -r "$modul" 2>/dev/null && echo "  $modul neu geladen" || true
+    fi
+done
+udevadm trigger --action=add --subsystem-match=usb 2>/dev/null || true
+if command -v nmcli >/dev/null 2>&1; then
+    nmcli -f DEVICE,TYPE,STATE device status 2>/dev/null | sed 's/^/  /' || true
+fi
+
+
 # --- 3. Basisinstallation aus GitLab (Fallback GitHub) ---------------------
 schritt "Basisinstallation ziehen"
 # Reihenfolge: mitgeliefertes Paket vom ISO → GitLab → GitHub.  Das ISO-Paket
@@ -261,6 +305,13 @@ done
 
 # --- 6. Neustart, falls nötig (genau einmal) -------------------------------
 schritt "Abschluss"
+# Rueckmeldung an den FCC: Betankung fertig (100 %). Die Adresse legt der
+# Installer in /etc/fdc/fcc-url ab (@SERVER@ aus dem Preseed).
+if [ -s /etc/fdc/fcc-url ]; then
+    FCC_URL="$(cat /etc/fdc/fcc-url)"
+    curl -fsS --max-time 5 "$FCC_URL/progress?step=fertig" >/dev/null 2>&1 || true
+fi
+
 touch "$MARKER"
 # reboot-required setzt nicht jedes Paket (beim Kernel-Upgrade fehlt sie oft) —
 # deshalb zusätzlich prüfen, ob der laufende Kernel noch der neueste ist.
