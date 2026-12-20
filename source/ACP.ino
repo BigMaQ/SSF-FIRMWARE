@@ -44,8 +44,8 @@ const int backlightPWM = 3;
 const int annunPWM     = 6;
 
 // --- Panel identification ---
-const char* PANEL_IDENT = "ACP 1 CPT, v2.6 MAQ";
-const char  FW_VERSION[] = "2.6";   // wird von fwbuild fuer den Hex-Namen gelesen
+const char* PANEL_IDENT = "ACP 1 CPT, v2.7 MAQ";
+const char  FW_VERSION[] = "2.7";   // wird von fwbuild fuer den Hex-Namen gelesen
 const char  PANEL_SN_PREFIX[] = "ACP-";
 unsigned long pauseUntil = 0;
 
