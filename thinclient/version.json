@@ -1,7 +1,7 @@
 {
-  "version": "0.12.33",
+  "version": "0.12.34",
   "datum": "2026-12-20",
-  "hinweis": "WLAN vom FDC einstellen, Netzverlust-Meldung, Abschalt-Notnagel",
+  "hinweis": "WLAN-Hardware-Auskunft, Monitor-Fix im Bildschirmfoto",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -30,18 +30,18 @@
     },
     {
       "pfad": "tools/panel_grab.py",
-      "sha256": "1eabd66153941d24a95f010ba0b352f049a5b87f8759f4bf39b23d742098b0e1",
-      "bytes": 2194
+      "sha256": "0e81e68d58e6c40ee06b00c3fa29fa6bfb93a64e57e9da2dbc3dfbd5671cd3a2",
+      "bytes": 3080
     },
     {
       "pfad": "tools/wlan_setup.py",
-      "sha256": "7893eca2b9e489f5cf3820feec56f26bd225faf0f4b35f95f15d69278f79e3e0",
-      "bytes": 39583
+      "sha256": "2fbdc894919835e568af11aa45f80c8180745077ff0ac375de06715610399501",
+      "bytes": 43755
     },
     {
       "pfad": "tools/ota_update.py",
-      "sha256": "23c728ba42c98b9717db600a39da2551bcba715135a56d34a16e9aba3d43c9cc",
-      "bytes": 37298
+      "sha256": "91df34c5ff06943ffc905aebf7c69032e24a2ab20dc6b33bfc56e120709462fc",
+      "bytes": 37442
     },
     {
       "pfad": "tools/geraet_ident.py",

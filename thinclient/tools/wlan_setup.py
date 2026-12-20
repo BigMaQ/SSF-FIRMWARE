@@ -130,6 +130,81 @@ def wlan_karte() -> str:
     return ""
 
 
+#: USB-Hersteller, die (fast) immer WLAN-Adapter sind.  Nur ein Notnagel fuer
+#: Dongles, deren Produktname nichts hergibt.
+_WLAN_USB_HERSTELLER = ("0bda", "148f", "0cf3", "7392", "2357", "0846", "04ca")
+_WLAN_WOERTER = ("wireless", "wlan", "wifi", "wi-fi", "802.11", "802.11n",
+                 "802.11ac", "aircrack", "wlan adapter")
+
+
+def usb_geraete() -> list[dict]:
+    """USB-Geraete aus /sys (kein lsusb noetig — das ist oft nicht installiert)."""
+    geraete: list[dict] = []
+    basis = Path("/sys/bus/usb/devices")
+    if not basis.exists():
+        return geraete
+    for eintrag in sorted(basis.glob("*")):
+        try:
+            hersteller_id = (eintrag / "idVendor").read_text().strip().lower()
+            produkt_id = (eintrag / "idProduct").read_text().strip().lower()
+        except OSError:
+            continue
+        if not hersteller_id:
+            continue
+        name = ""
+        for quelle in ("product", "manufacturer"):
+            try:
+                teil = (eintrag / quelle).read_text().strip()
+            except OSError:
+                teil = ""
+            if teil:
+                name = (name + " " + teil).strip()
+        geraete.append({"id": hersteller_id + ":" + produkt_id,
+                        "hersteller": hersteller_id, "name": name})
+    return geraete
+
+
+def wlan_hardware() -> dict:
+    """Was steckt am USB, was hat einen Treiber?
+
+    ``wlan_karte()`` sieht nur Netdevs — ein Dongle ohne Treiber/Firmware ist
+    dort unsichtbar und liefert dieselbe Meldung wie „kein Dongle".  Genau das
+    war die Frage am Telefon („behauptet keine WLAN-Karte — stimmt das?"):
+    hier wird getrennt gezaehlt.
+    """
+    netdevs = netz_karten()
+    usb = usb_geraete()
+    kandidaten = [g for g in usb
+                  if g["hersteller"] in _WLAN_USB_HERSTELLER
+                  or any(w in (g["name"] or "").lower() for w in _WLAN_WOERTER)]
+    # rfkill: ist eine Funke abgeschaltet (soft/hard block)?
+    rfkill: list[dict] = []
+    for eintrag in sorted(Path("/sys/class/rfkill").glob("rfkill*")):
+        try:
+            art = (eintrag / "type").read_text().strip()
+            if art != "wlan":
+                continue
+            rfkill.append({"name": (eintrag / "name").read_text().strip(),
+                           "soft": (eintrag / "soft").read_text().strip() == "1",
+                           "hard": (eintrag / "hard").read_text().strip() == "1"})
+        except OSError:
+            continue
+    # Firmware-Klage aus dem Kernel-Log — best effort (dmesg braucht oft root).
+    firmware_fehlt: list[str] = []
+    try:
+        protokoll = subprocess.run(["dmesg"], capture_output=True, timeout=8)
+        for zeile in (protokoll.stdout or b"").decode("utf-8", "replace").splitlines():
+            klein = zeile.lower()
+            if "firmware" in klein and any(w in klein for w in ("fail", "not found",
+                                                              "unable", "missing", "timeout")):
+                firmware_fehlt.append(zeile.strip()[-160:])
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"netdevs": netdevs, "wlan_netdev": wlan_karte(),
+            "usb_anzahl": len(usb), "usb_wlan": kandidaten, "rfkill": rfkill,
+            "firmware_fehlt": firmware_fehlt[:5]}
+
+
 def _hat_ipv4(geraet: str) -> bool:
     try:
         ergebnis = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", geraet],
@@ -714,7 +789,23 @@ def stand() -> dict:
     if not karte:
         # Ohne WLAN-Karte (kein Dongle, keine Firmware) kann der
         # Einrichtungsmodus nicht aufgehen — das muss man sehen, ohne zu raten.
-        daten["hinweis"] = "keine WLAN-Karte (kein Dongle oder Firmware fehlt)"
+        # „keine Karte" heisst technisch: kein Netdev mit Drahtlos-Flag.  Ob ein
+        # Dongle steckt, dem nur der Treiber fehlt, sagt die Hardware-Auskunft.
+        try:
+            hw = wlan_hardware()
+        except Exception:                               # noqa: BLE001 - Anzeige
+            hw = {}
+        daten["hardware"] = hw
+        dongles = hw.get("usb_wlan") or []
+        if dongles:
+            namen = ", ".join((g.get("name") or g.get("id") or "?") for g in dongles[:3])
+            daten["hinweis"] = ("WLAN-Dongle steckt (" + namen + "), aber der Kernel "
+                                "legt kein wlanX an — Treiber oder Firmware fehlt")
+            if hw.get("firmware_fehlt"):
+                daten["hinweis"] += " (dmesg: Firmware fehlt)"
+        else:
+            daten["hinweis"] = ("keine WLAN-Karte — kein WLAN-Dongle am USB "
+                                "(%d USB-Geraet(e) insgesamt)" % int(hw.get("usb_anzahl") or 0))
     return daten
 
 

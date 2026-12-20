@@ -16,9 +16,19 @@ import os
 import sys
 
 
-def bildschirmfoto(display: int = 0) -> bytes:
-    """PNG-Bytes des angegebenen Bildschirms."""
-    os.environ.setdefault("DISPLAY", f":{int(display)}")
+def bildschirmfoto(display: int = 0, x_display: str = "") -> bytes:
+    """PNG-Bytes des MONITORS *display* (Index in panels.json: 0 = erster Schirm).
+
+    Frueher stand hier ``DISPLAY=:<display>`` — vermischt mit dem Monitor-Index.
+    Bei einem Client mit zwei Schirmen hiess ``--display 1`` dann „zweiter
+    X-Server :1" (den gibt es nie) und das Foto blieb leer.  X-Display und
+    Monitor sind jetzt getrennt: ``--x-display`` (Default ``:0`` bzw. aus der
+    Umgebung), ``--display`` ist der Monitor.
+    """
+    if x_display:
+        os.environ["DISPLAY"] = str(x_display)
+    else:
+        os.environ.setdefault("DISPLAY", ":0")
     # Kein X? Dann liefert Qt ein leeres Bild — der Aufrufer meldet das als Fehler.
     from PySide6.QtCore import QBuffer
     from PySide6.QtWidgets import QApplication
@@ -28,9 +38,13 @@ def bildschirmfoto(display: int = 0) -> bytes:
     if not schirme:
         raise SystemExit("kein Bildschirm gefunden (läuft X auf diesem Display?)")
     index = int(display) if 0 <= int(display) < len(schirme) else 0
+    if index != int(display):
+        sys.stderr.write("Hinweis: Monitor %s gibt es nicht, nehme 0 (%d Schirm(e)).\n"
+                         % (display, len(schirme)))
     pixmap = schirme[index].grabWindow(0)
     if pixmap.isNull():
-        raise SystemExit("Bildschirmfoto leer — greift der X-Server auf :%d?" % display)
+        raise SystemExit("Bildschirmfoto leer — greift der X-Server auf %s?"
+                             % os.environ.get("DISPLAY", ":0"))
     puffer = QBuffer()
     puffer.open(QBuffer.WriteOnly)
     if not pixmap.save(puffer, "PNG"):
@@ -41,12 +55,14 @@ def bildschirmfoto(display: int = 0) -> bytes:
 def main(argv: list[str] | None = None) -> int:
     zerleger = argparse.ArgumentParser(description="Bildschirmfoto des Clients")
     zerleger.add_argument("--display", type=int, default=0,
-                          help="Bildschirmindex (Default 0)")
+                          help="Monitor-Index auf dem X-Display (Default 0)")
+    zerleger.add_argument("--x-display", default="",
+                          help="X-Display, z.B. :0 (Default: aus der Umgebung, sonst :0)")
     zerleger.add_argument("--ausgabe", default="-",
                           help="Zieldatei, '-' für stdout (Default)")
     args = zerleger.parse_args(argv)
 
-    daten = bildschirmfoto(args.display)
+    daten = bildschirmfoto(args.display, args.x_display)
     if args.ausgabe in ("-", ""):
         sys.stdout.buffer.write(daten)
         sys.stdout.buffer.flush()

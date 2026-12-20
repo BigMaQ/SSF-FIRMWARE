@@ -701,8 +701,10 @@ def dienste_neu_starten(dienste: tuple[str, ...]) -> tuple[bool, str]:
 class Waechter:
     """Prüft zyklisch auf Updates (ohne zu installieren)."""
 
+    # Default-Abstand der eigenen Nachfrage: 30 min statt 6 h — sonst steht im
+    # Feld nach einer Veroeffentlichung stundenlang „aktuell".
     def __init__(self, manifest_url: str, state_pfad: str = STANDARD_STATE,
-                 ziel: str = STANDARD_ZIEL, intervall_s: float = 21600.0) -> None:
+                 ziel: str = STANDARD_ZIEL, intervall_s: float = 1800.0) -> None:
         self.manifest_url = manifest_url
         self.state_pfad = state_pfad
         self.ziel = ziel
@@ -787,7 +789,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     zerleger.add_argument("--ziel", default=STANDARD_ZIEL)
     zerleger.add_argument("--state", default=STANDARD_STATE)
     zerleger.add_argument("--intervall", type=float,
-                          default=float(konfig.get("pruefintervall_s") or 21600))
+                          default=float(konfig.get("pruefintervall_s") or 1800))
     zerleger.add_argument("--pruefen", action="store_true",
                           help="nur prüfen, Zustand schreiben, beenden")
     zerleger.add_argument("--installieren", action="store_true",
