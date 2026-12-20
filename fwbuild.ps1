@@ -474,7 +474,7 @@ function Invoke-GitCommit {
     param([string]$Meldung = "")
     Write-Host ""
     Write-Host "Firmware Repo: $FirmwareDir" -ForegroundColor Cyan
-    $commit = Read-Host "Jetzt auf GitHub committen? (J/N)"
+    $commit = Read-Host "Jetzt committen + pushen (GitHub, danach GitLab)? (J/N)"
     if ($commit -eq "J" -or $commit -eq "j" -or $commit -eq "Y" -or $commit -eq "y") {
         Push-Location $FirmwareDir
         try {
@@ -483,9 +483,35 @@ function Invoke-GitCommit {
             git add .
             Write-Host "  git commit ..." -ForegroundColor Cyan
             git commit -m $Meldung
-            Write-Host "  git push ..." -ForegroundColor Cyan
+            Write-Host "  git push (GitHub) ..." -ForegroundColor Cyan
             git push
-            Write-Host "  + Push completed" -ForegroundColor Green
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "  X GitHub-Push fehlgeschlagen" -ForegroundColor Red
+                return
+            }
+            Write-Host "  + GitHub aktuell" -ForegroundColor Green
+            # Die Anzeige-Clients lesen das Manifest ueber GitLab, nicht ueber
+            # GitHub. Der Spiegel-Cron (GitHub -> GitLab, --mirror --force)
+            # braucht bis 30 Minuten — deshalb sofort mitpushen. Ein direkter
+            # Push auf denselben Stand stoert den Spiegel nicht.
+            Write-Host "  git push gitlab (den lesen die Clients) ..." -ForegroundColor Cyan
+            $glAus = git push gitlab HEAD:main 2>&1
+            $glAus | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "  + GitLab aktuell — die Clients sehen das Update sofort" -ForegroundColor Green
+                try {
+                    $probe = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 `
+                        -Uri "https://gitlab.pcq-online.com/BigMaQ/SSF-FIRMWARE/-/raw/main/thinclient/version.json").Content
+                    $ver = ($probe | ConvertFrom-Json).version
+                    Write-Host "  Gegenprobe: GitLab liefert Version $ver (kann ein paar Sekunden zwischengespeichert sein)" -ForegroundColor DarkGray
+                } catch {
+                    Write-Host "  (Gegenprobe auf GitLab nicht moeglich - unkritisch)" -ForegroundColor DarkGray
+                }
+            } else {
+                Write-Host "  ! GitLab-Push fehlgeschlagen (Anmeldung/Token?)" -ForegroundColor Yellow
+                Write-Host "    Der Spiegel-Cron zieht in <= 30 Min nach, oder auf dem Hermes-Host:" -ForegroundColor Yellow
+                Write-Host "    ~/.hermes/scripts/gitlab_mirror.sh" -ForegroundColor Yellow
+            }
         } finally {
             Pop-Location
         }
