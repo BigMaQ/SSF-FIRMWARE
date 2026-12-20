@@ -339,15 +339,57 @@ def abschalt_sperre(state_pfad: str = WLAN_STATE,
 
 
 # ------------------------------------------------------------------------- Ablauf
-def herunterfahren(befehl: str = "poweroff") -> bool:
-    """Client herunterfahren (``poweroff``) bzw. neu starten (``reboot``)."""
+#: Nach so vielen Sekunden ohne Abschaltung wird der harte Weg genommen.
+NOTNAGEL_SEK = 45.0
+
+
+def _notnagel(befehl: str, warten: float) -> None:
+    """Zweiter Versuch, wenn die Kiste nach dem normalen Abschalten stehen bleibt.
+
+    Befund 19.12. (zwei Geraete): der normale Befehl faehrt das System herunter,
+    aber der Rechner bleibt an — schwarzer Schirm, Monitor im Standby, keine
+    Tastatur, nur langes Druecken am Netzschalter hilft. Entweder haengt der
+    Shutdown an einer Unit (systemd wartet je Unit bis zu 90 s), oder das
+    Firmware-ACPI liefert S5 nicht. ``-ff`` ueberspringt systemd und ruft direkt
+    reboot(RB_POWER_OFF) — der einzige Weg, der ohne Hardware-Knospe noch etwas
+    bewirken kann.
+    """
+    try:
+        time.sleep(max(1.0, warten))
+    except Exception:
+        pass
+    for kommandos in (["systemctl", befehl, "-ff"], ["/sbin/" + befehl, "-f"]):
+        try:
+            subprocess.run(kommandos, timeout=20, check=False)
+            return
+        except (OSError, subprocess.SubprocessError):
+            continue
+
+
+def herunterfahren(befehl: str = "poweroff", notnagel_nach: float = NOTNAGEL_SEK) -> bool:
+    """Client herunterfahren bzw. neu starten.
+
+    Normaler Weg zuerst; laeuft der nicht durch (Kiste bleibt an), schiebt ein
+    Hintergrund-Thread nach ``notnagel_nach`` Sekunden den harten Weg nach. Der
+    Thread lebt nur, solange der Prozess lebt — schaltet der normale Weg sauber
+    ab, ist er einfach weg.
+    """
+    gestartet = False
     for kommandos in (["systemctl", befehl], ["/sbin/" + befehl]):
         try:
             subprocess.run(kommandos, timeout=20, check=False)
-            return True
+            gestartet = True
+            break
         except (OSError, subprocess.SubprocessError):
             continue
-    return False
+    if not gestartet:
+        return False
+    try:
+        threading.Thread(target=_notnagel, args=(befehl, notnagel_nach),
+                         daemon=True).start()
+    except Exception:
+        pass
+    return True
 
 
 def einmal(lauscher: Optional[BeaconLauscher], cfg: dict,

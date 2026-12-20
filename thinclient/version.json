@@ -1,7 +1,7 @@
 {
-  "version": "0.12.32",
-  "datum": "2026-11-18",
-  "hinweis": "Meldungen drehen mit: SYSTEMS UNAVAIL, Einrichtungs-Hinweis und Diag-Tafel wurden bisher waagerecht gezeichnet, obwohl das Bild gedreht war - auf einem gedreht eingestellten Panel (z.B. schief verbautes ECAM) lagen sie quer",
+  "version": "0.12.33",
+  "datum": "2026-12-19",
+  "hinweis": "WLAN vom FDC einstellen, Netzverlust-Meldung, Abschalt-Notnagel",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,18 +15,18 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "fc3efa4f1d2b1951f576946c6e108b2c0112c723b8802c80a247c54818fec9b1",
-      "bytes": 68938
+      "sha256": "dd84a53aad73055d8c269c2dac265d02ef18efec8bec37f41efac286ba39a3ad",
+      "bytes": 70666
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "11d9730c175636bacfe429fdbc40f80187e78c5c852bf5bf62ac0668796f77f6",
-      "bytes": 49425
+      "sha256": "8ea5fca06139ec7cdbc998c303819f4c755369e25b7ffee5714661753f8ab4fd",
+      "bytes": 52166
     },
     {
       "pfad": "tools/panel_diag.py",
-      "sha256": "d931c189820890dc1b5e4e260c0823860485937af8a0efa95d5502590e5a3920",
-      "bytes": 36081
+      "sha256": "d42bb5f3e3aa7ced17260c962dd33b21d7d2b492e9ae762f1d17e76cefa29a80",
+      "bytes": 39691
     },
     {
       "pfad": "tools/panel_grab.py",
@@ -35,8 +35,8 @@
     },
     {
       "pfad": "tools/wlan_setup.py",
-      "sha256": "3e5027c5832009c7a80f5ccc0c85c868c478af6b3180393d03f5971c63d12ecd",
-      "bytes": 32378
+      "sha256": "7893eca2b9e489f5cf3820feec56f26bd225faf0f4b35f95f15d69278f79e3e0",
+      "bytes": 39583
     },
     {
       "pfad": "tools/ota_update.py",
@@ -50,8 +50,8 @@
     },
     {
       "pfad": "tools/power_idle.py",
-      "sha256": "3158974aa4e25abe8279e56193b6a21dfe2a055f45e31a407bfea99b93831bdf",
-      "bytes": 16878
+      "sha256": "89085db05294b7c1ed1b92d51c6e47892f49406a58af9bed39f6877706dff727",
+      "bytes": 18476
     },
     {
       "pfad": "tools/os_update.py",
@@ -110,8 +110,8 @@
     },
     {
       "pfad": "firstboot.sh",
-      "sha256": "79241c55ed7b2a135f9293506a83c3a75bdbca2c0899cb80d831b9be04c0e9de",
-      "bytes": 13321
+      "sha256": "27cb52e686ec59e224d69493703373185374cff13848733645ed3431395fc38a",
+      "bytes": 13616
     }
   ]
 }

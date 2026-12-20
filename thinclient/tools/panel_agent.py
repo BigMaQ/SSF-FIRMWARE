@@ -42,12 +42,12 @@ STANDARD_LAYOUT = "/etc/fdc/panels.json"
 STANDARD_GERAET = "/etc/fdc/geraet.json"
 
 try:                                    # als Paket (Tests, FDC-Tools)
-    from tools import os_update, panel_lang, power_idle
+    from tools import os_update, panel_lang, power_idle, wlan_setup
     from tools.geraet_ident import (anzeigename, geraet_aus_layout, ident_text,
                                     mac_kuerzel, layout_aus_geraet, seriennummer,
                                     standard_name)
 except ImportError:                     # direkt aus /opt/fdc/tools gestartet
-    import os_update, panel_lang, power_idle                             # type: ignore
+    import os_update, panel_lang, power_idle, wlan_setup                 # type: ignore
     from geraet_ident import (anzeigename, geraet_aus_layout, ident_text,  # type: ignore
                               mac_kuerzel, layout_aus_geraet, seriennummer,
                               standard_name)
@@ -295,6 +295,34 @@ def pruefe_layout(daten) -> dict:
 # ---------------------------------------------------------------------------
 class System:
     """Dünne Hülle um systemctl & Co.  Im Test durch Attrappen ersetzt."""
+
+    # -- WLAN (Einrichtung durch den FDC, alternativ zum Einrichtungs-AP) ---
+    def wlan_stand(self) -> dict:
+        """LAN / WLAN / Einrichtungsmodus + ob ueberhaupt eine WLAN-Karte da ist."""
+        if wlan_setup is None:
+            return {"stand": "unbekannt", "hinweis": "wlan_setup fehlt auf dem Client"}
+        try:
+            return wlan_setup.stand()
+        except Exception as exc:                        # noqa: BLE001 - Anzeige
+            return {"stand": "unbekannt",
+                    "fehler": f"{type(exc).__name__}: {exc}"}
+
+    def wlan_setup_erzwingen(self) -> tuple[bool, str]:
+        """Einrichtungsmodus erzwingen (Taste S / Fernbedienung im FDC)."""
+        if wlan_setup is None:
+            return False, "wlan_setup fehlt auf dem Client"
+        ok = bool(wlan_setup.setup_erzwingen())
+        return ok, ("Einrichtungsmodus angefordert" if ok
+                    else "Aufforderung nicht schreibbar")
+
+    def wlan_auftrag(self, ssid: str, passwort: str = "") -> tuple[bool, str]:
+        """Auftrag an den Einrichtungsdienst (der laeuft als root und hat nmcli)."""
+        if wlan_setup is None:
+            return False, "wlan_setup fehlt auf dem Client"
+        try:
+            return wlan_setup.auftrag_schreiben(ssid, passwort)
+        except Exception as exc:                        # noqa: BLE001
+            return False, f"{type(exc).__name__}: {exc}"
 
     def __init__(self, unit: str, layout_pfad: str,
                  geraet_pfad: str = STANDARD_GERAET) -> None:
@@ -803,6 +831,11 @@ def baue_handler(system: System, token: str, startzeit: float):
                 if not self._auth_ok():
                     return self._fehler(403, "Token fehlt oder falsch")
                 return self._antwort(200, {"ok": True, "auto": system.auto_lesen()})
+            if pfad == "/wlan":
+                if not self._auth_ok():
+                    return self._fehler(403, "Token fehlt oder falsch")
+                return self._antwort(200, {"ok": True, "wlan": system.wlan_stand(),
+                                           "hostname": socket.gethostname()})
             return self._fehler(404, f"unbekannter Pfad {pfad}")
 
         def do_PUT(self) -> None:  # noqa: N802
@@ -849,6 +882,23 @@ def baue_handler(system: System, token: str, startzeit: float):
             if not self._darf_schreiben():
                 return
             pfad = self.path.split("?")[0].rstrip("/")
+            if pfad == "/wlan":
+                try:
+                    daten = self._body()
+                except (ValueError, json.JSONDecodeError) as exc:
+                    return self._fehler(400, str(exc))
+                if isinstance(daten, dict) and daten.get("setup"):
+                    # Einrichtungsmodus erzwingen (wie Taste S am Client).
+                    ok, meldung = system.wlan_setup_erzwingen()
+                    return self._antwort(200 if ok else 500,
+                                         {"ok": ok, "meldung": meldung,
+                                          "wlan": system.wlan_stand()})
+                ssid = str((daten or {}).get("ssid") or "").strip()
+                passwort = str((daten or {}).get("passwort") or "")
+                ok, meldung = system.wlan_auftrag(ssid, passwort)
+                return self._antwort(200 if ok else 400,
+                                     {"ok": ok, "meldung": meldung,
+                                      "wlan": system.wlan_stand()})
             if pfad == "/update":
                 ok, meldung, daten = system.ota_installieren()
                 return self._antwort(200 if ok else 500,

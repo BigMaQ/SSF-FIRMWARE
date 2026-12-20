@@ -36,6 +36,9 @@ param(
     [switch]$CheckVersion,
     [switch]$Status,
     [switch]$Git,
+    [switch]$Ota,
+    [string]$OtaVersion = "",
+    [string]$OtaHinweis = "",
     [switch]$AddPanel,
     [switch]$Rebuild,
     [string]$Panel = ""
@@ -44,6 +47,9 @@ param(
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $FirmwareDir = $ScriptDir
+# Dieser Ordner IST das Repo SSF-FIRMWARE — die Anzeige-Clients holen ihr OTA
+# aus thinclient\... Die Quellen dazu liegen im FDC-Baum nebenan.
+$FdcDir      = Join-Path (Split-Path -Parent $ScriptDir) "FDC"
 $SourceDir   = "$FirmwareDir\source"
 $ArduinoCli  = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
 
@@ -391,8 +397,105 @@ function Add-NewPanel {
     Write-Host "  Run .\fwbuild.ps1 to see updated panel list." -ForegroundColor Cyan
 }
 
+# ═══════════════════ OTA-Payload (Anzeige-Clients) ═══════════════════
+# Das OTA-Update der Anzeige-Clients holt seine Dateien aus DIESEM Repo:
+# thinclient\<pfad> plus thinclient\version.json mit SHA-256 je Datei.
+# Die Quellen liegen im FDC-Baum; bisher konnte das nur publish-ota.sh auf
+# dem Linux-Host. Hier auf dem PC genuegt ein Aufruf:
+#   .\fwbuild.ps1 -Ota -OtaHinweis "was neu ist"          (nur bauen)
+#   .\fwbuild.ps1 -Ota -OtaHinweis "..." -Git             (bauen + pushen)
+#   .\fwbuild.ps1 -Ota -OtaVersion 0.12.34 -Git           (Version setzen)
+# Der Hinweis landet im Manifest und wird im FDC als Update-Text angezeigt.
+function Get-OtaDateiliste {
+    # EINE Quelle: die DATEIEN-Liste in build-manifest.py — nicht doppelt pflegen.
+    $mf = Join-Path $FdcDir "deploy\thinclient\build-manifest.py"
+    if (-not (Test-Path -LiteralPath $mf)) { throw "build-manifest.py fehlt: $mf" }
+    $liste = @()
+    $drin = $false
+    foreach ($z in (Get-Content -LiteralPath $mf -Encoding UTF8)) {
+        if ($z -match '^DATEIEN\s*=\s*\[') { $drin = $true; continue }
+        if ($drin -and $z -match '^\]') { break }
+        if ($drin -and $z -match '^\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)') {
+            $liste += [pscustomobject]@{ Install = $matches[1]; Quelle = $matches[2] }
+        }
+    }
+    if ($liste.Count -lt 5) { throw "DATEIEN-Liste nicht lesbar ($($liste.Count) Eintraege)" }
+    return $liste
+}
+
+function Build-OtaPayload {
+    param([string]$Version = "", [string]$Hinweis = "")
+    if (-not (Test-Path -LiteralPath $FdcDir)) {
+        Write-Host "  X FDC-Baum nicht gefunden: $FdcDir" -ForegroundColor Red; return $null
+    }
+    $ziel = Join-Path $FirmwareDir "thinclient"
+    if (-not $Version) {
+        $versionDatei = Join-Path $FdcDir "deploy\thinclient\VERSION"
+        if (-not (Test-Path -LiteralPath $versionDatei)) {
+            Write-Host "  X VERSION fehlt: $versionDatei" -ForegroundColor Red; return $null
+        }
+        $Version = (Get-Content -LiteralPath $versionDatei -TotalCount 1).Trim()
+    }
+    $liste = Get-OtaDateiliste
+    Write-Host ""
+    Write-Host "=== OTA-PAYLOAD $Version  ($($liste.Count) Dateien) ===" -ForegroundColor Cyan
+    $dateien = @()
+    foreach ($e in $liste) {
+        $src = Join-Path $FdcDir $e.Quelle
+        $dst = Join-Path $ziel $e.Install
+        if (-not (Test-Path -LiteralPath $src)) {
+            Write-Host "  X Quelle fehlt: $src" -ForegroundColor Red; return $null
+        }
+        New-Item -ItemType Directory -Path (Split-Path -Parent $dst) -Force | Out-Null
+        Copy-Item -LiteralPath $src -Destination $dst -Force      # binaer: kein CRLF-Umbau
+        $hash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLower()
+        $groesse = (Get-Item -LiteralPath $dst).Length
+        $dateien += [ordered]@{ pfad = $e.Install; sha256 = $hash; bytes = $groesse }
+        Write-Host ("  + {0}  ({1} B)" -f $e.Install, $groesse) -ForegroundColor DarkGray
+    }
+    $daten = [ordered]@{
+        version = $Version
+        datum   = (Get-Date -Format "yyyy-MM-dd")
+        hinweis = $Hinweis
+        dateien = $dateien
+    }
+    $json = ($daten | ConvertTo-Json -Depth 5).Replace("`r`n", "`n")
+    # UTF-8 OHNE BOM — ein BOM bricht den Parser auf dem Client.
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    $manifest = Join-Path $ziel "version.json"
+    [System.IO.File]::WriteAllText($manifest, $json + "`n", $enc)
+    Write-Host "  + $manifest" -ForegroundColor Green
+    Write-Host "  Die Clients lesen das Manifest ueber GitLab (Spiegel von GitHub, bis 30 Min" -ForegroundColor DarkGray
+    Write-Host "  Verzoegerung — sofort mit ~/.hermes/scripts/gitlab_mirror.sh)." -ForegroundColor DarkGray
+    return $Version
+}
+
+function Invoke-GitCommit {
+    param([string]$Meldung = "")
+    Write-Host ""
+    Write-Host "Firmware Repo: $FirmwareDir" -ForegroundColor Cyan
+    $commit = Read-Host "Jetzt auf GitHub committen? (J/N)"
+    if ($commit -eq "J" -or $commit -eq "j" -or $commit -eq "Y" -or $commit -eq "y") {
+        Push-Location $FirmwareDir
+        try {
+            if (-not $Meldung) { $Meldung = "Firmware Version Update " + (Get-Date -Format "yyyy-MM-dd HH:mm") }
+            Write-Host "  git add . ..." -ForegroundColor Cyan
+            git add .
+            Write-Host "  git commit ..." -ForegroundColor Cyan
+            git commit -m $Meldung
+            Write-Host "  git push ..." -ForegroundColor Cyan
+            git push
+            Write-Host "  + Push completed" -ForegroundColor Green
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Host "  . Commit skipped" -ForegroundColor DarkGray
+    }
+}
+
 # No params -> show help
-if (-not $Build -and -not $CheckVersion -and -not $Status -and -not $AddPanel -and -not $Rebuild) {
+if (-not $Build -and -not $CheckVersion -and -not $Status -and -not $AddPanel -and -not $Rebuild -and -not $Ota) {
     Write-Host @"
 SSF Firmware Build Tool
 =======================
@@ -407,6 +510,11 @@ SSF Firmware Build Tool
                                      (Exit 0 = aktuell, 1 = Build noetig)
   .\fwbuild.ps1 -AddPanel            Neue .INO im Source-Ordner suchen
                                      und zum Build-System hinzufuegen
+  .\fwbuild.ps1 -Ota                  OTA-Payload der Anzeige-Clients bauen
+                                     (Dateien + version.json mit SHA-256)
+  .\fwbuild.ps1 -Ota -Git             OTA-Payload bauen und pushen
+  .\fwbuild.ps1 -Ota -OtaHinweis "…"  Kurztext fuer das Update im FDC
+  .\fwbuild.ps1 -Ota -OtaVersion 0.12.34   Version ausdruecklich setzen
 
 Panels: $($Panels.Key -join ', ')
 "@
@@ -435,6 +543,18 @@ if ($Status) {
 if ($CheckVersion) {
     Write-StatusTable $allStatus | Out-Null
     exit 0
+}
+
+# OTA-Payload der Anzeige-Clients (Dateien nach thinclient\ + version.json)
+$otaMeldung = ""
+if ($Ota) {
+    $otaVersion = Build-OtaPayload -Version $OtaVersion -Hinweis $OtaHinweis
+    if (-not $otaVersion) { exit 1 }
+    $otaMeldung = "Thin-Client OTA $otaVersion" + $(if ($OtaHinweis) { " - $OtaHinweis" } else { "" })
+    if (-not $Build -and -not $Rebuild) {
+        if ($Git) { Invoke-GitCommit -Meldung $otaMeldung }
+        exit 0
+    }
 }
 
 # BUILD (with -Build or -Rebuild flag)
@@ -538,28 +658,10 @@ Write-Host "=== SUMMARY: $built built, $failed failed, $skipped skipped ===" -Fo
 # Git commit (mit -Git Flag immer anbieten, auch wenn kein Panel neu gebaut wurde)
 if ($Git) {
     Write-Host ""
-    Write-Host "Firmware Repo: $FirmwareDir" -ForegroundColor Cyan
     if ($built -eq 0) {
         Write-Host "  (alle Panels aktuell, kein neuer Build)" -ForegroundColor DarkGray
     }
-    $commit = Read-Host "Jetzt auf GitHub committen? (J/N)"
-    if ($commit -eq "J" -or $commit -eq "j" -or $commit -eq "Y" -or $commit -eq "y") {
-        Push-Location $FirmwareDir
-        try {
-            $dateStr = Get-Date -Format "yyyy-MM-dd HH:mm"
-            Write-Host "  git add . ..." -ForegroundColor Cyan
-            git add .
-            Write-Host "  git commit ..." -ForegroundColor Cyan
-            git commit -m "Firmware Version Update $dateStr"
-            Write-Host "  git push ..." -ForegroundColor Cyan
-            git push
-            Write-Host "  + Push completed" -ForegroundColor Green
-        } finally {
-            Pop-Location
-        }
-    } else {
-        Write-Host "  . Commit skipped" -ForegroundColor DarkGray
-    }
+    Invoke-GitCommit -Meldung $otaMeldung
 }
 
 if ($failed -gt 0) { exit 1 } else { exit 0 }

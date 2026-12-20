@@ -568,6 +568,29 @@ def splash_zeichnen(maler: QPainter, flaeche, sprache_code: str = "en",
 SETUP_DATEI = "/run/fdc-wlan-setup.json"
 
 
+def _zustand_roh(pfad: str = SETUP_DATEI) -> dict:
+    """Rohe Zustandsdatei (auch wenn kein AP laeuft)."""
+    try:
+        daten = json.loads(Path(pfad).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return daten if isinstance(daten, dict) else {}
+
+
+def netz_hinweis(pfad: str = SETUP_DATEI) -> dict:
+    """„Netzwerkverbindung verloren" mit Grund — {} wenn nichts anliegt.
+
+    Laeuft der Einrichtungs-AP (``aktiv``), ist der Setup-Hinweis zustaendig;
+    dann liefert diese Funktion nichts.
+    """
+    daten = _zustand_roh(pfad)
+    if not daten or daten.get("aktiv"):
+        return {}
+    if str(daten.get("stand") or "") != "verloren":
+        return {}
+    return daten
+
+
 def setup_hinweis(pfad: str = SETUP_DATEI) -> dict:
     """Zustand des WLAN-Setups lesen (leer, wenn nichts einzurichten ist)."""
     try:
@@ -665,6 +688,69 @@ def setup_zeichnen(maler: QPainter, flaeche, ssid: str, adresse: str,
             maler.drawText(QRectF(inner.x(), y, inner.width(), groesse * 1.3),
                            Qt.AlignLeft | Qt.AlignVCenter, zeile_fehler)
             y += groesse * 1.3
+    return groesse
+
+
+def netz_zeichnen(maler: QPainter, flaeche, meldung: str, profil: str = "") -> int:
+    """„Netzwerkverbindung verloren" + Grund auf den Schirm.
+
+    meldung = ``kein_adapter``  -> „Kein WLAN-Adapter gefunden"
+              ``wlan_nicht_erreichbar`` -> „WLAN \"<profil>\" nicht erreichbar"
+              dazu jeweils die Handlungsanweisung (Taste S / LAN-Kabel).
+    Rueckgabe: verwendete Schriftgroesse (fuer Tests).
+    """
+    x0 = flaeche.x() if hasattr(flaeche, "x") else 0.0
+    y0 = flaeche.y() if hasattr(flaeche, "y") else 0.0
+    breite, hoehe = flaeche.width(), flaeche.height()
+    start = max(11, int(min(breite * 0.055, hoehe * 0.06)))
+
+    kasten = QRectF(x0 + breite * 0.05, y0 + hoehe * 0.20,
+                    breite * 0.90, hoehe * 0.58)
+    maler.setPen(Qt.NoPen)
+    maler.setBrush(QColor(0, 0, 0, 225))
+    maler.drawRoundedRect(kasten, start * 0.4, start * 0.4)
+    maler.setBrush(Qt.NoBrush)
+    maler.setPen(QPen(QColor(240, 120, 120), max(1, start // 8)))
+    maler.drawRoundedRect(kasten, start * 0.4, start * 0.4)
+
+    inner = kasten.adjusted(start * 0.7, start * 0.5, -start * 0.7, -start * 0.5)
+    titel = "NETZWERKVERBINDUNG VERLOREN"
+    if meldung == "kein_adapter":
+        grund = "Kein WLAN-Adapter gefunden"
+        hinweis = "LAN-Kabel einstecken — oder Dongle/Firmware prüfen"
+    else:
+        grund = f'WLAN "{profil}" nicht erreichbar' if profil else "WLAN nicht erreichbar"
+        hinweis = "S für Setup drücken"
+    zeilen = [grund, hinweis]
+
+    groesse = start
+    while groesse > 8:
+        maler.setFont(QFont("DejaVu Sans", int(groesse * 1.25), QFont.Bold))
+        masse_titel = maler.fontMetrics().horizontalAdvance(titel)
+        maler.setFont(QFont("DejaVu Sans", groesse))
+        masse = maler.fontMetrics()
+        breiteste = max([masse_titel] + [masse.horizontalAdvance(z) for z in zeilen])
+        hoehe_gesamt = (groesse * 1.25 * 1.9) + len(zeilen) * groesse * 1.8
+        if breiteste <= inner.width() and hoehe_gesamt <= inner.height():
+            break
+        groesse -= 1
+
+    maler.setPen(QColor(240, 120, 120))
+    maler.setFont(QFont("DejaVu Sans", int(groesse * 1.25), QFont.Bold))
+    maler.drawText(QRectF(inner.x(), inner.y(), inner.width(), groesse * 1.9),
+                   Qt.AlignLeft | Qt.AlignVCenter, titel)
+    y = inner.y() + groesse * 2.2
+    for nummer, zeile in enumerate(zeilen):
+        # Die Handlungsanweisung ist hell und fett — sie ist das, was der
+        # Betreiber vor dem Geraet braucht.
+        maler.setPen(Qt.white if nummer else QColor(235, 240, 245))
+        schrift = QFont("DejaVu Sans", groesse)
+        if nummer:
+            schrift.setBold(True)
+        maler.setFont(schrift)
+        maler.drawText(QRectF(inner.x(), y, inner.width(), groesse * 1.7),
+                       Qt.AlignLeft | Qt.AlignVCenter, zeile)
+        y += groesse * 1.8
     return groesse
 
 

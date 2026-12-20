@@ -66,18 +66,21 @@ try:                                     # als Paket (Tests)
     from tools.panel_diag import (DiagMonitor, abdunkeln, ausricht_zeichnen,
                                   diag_splash_zeichnen,
                                   diag_zeichnen, os_stand, ota_popup, ota_stand,
+                                  netz_hinweis, netz_zeichnen,
                                   setup_hinweis, setup_zeichnen, splash_zeichnen,
                                   problem_texte, status_popup,
                                   unavail_zeichnen, warnband_zeichnen)
-    from tools import panel_lang, panel_selfcheck, power_idle
+    from tools import panel_lang, panel_selfcheck, power_idle, wlan_setup
 except ImportError:                      # als Skript gestartet
     from panel_diag import (DiagMonitor, abdunkeln, ausricht_zeichnen,
                             diag_splash_zeichnen,
                             diag_zeichnen, os_stand, ota_popup, ota_stand,
+                            netz_hinweis, netz_zeichnen,
                             setup_hinweis, setup_zeichnen, splash_zeichnen,
                             problem_texte, status_popup,
                             unavail_zeichnen, warnband_zeichnen)
     import panel_lang
+    import wlan_setup
     import panel_selfcheck
     import power_idle
 
@@ -388,6 +391,15 @@ class PanelFenster(DiagFensterMixin, QWidget):
             self.hilfen = not self.hilfen
             self.update()
             return
+        if ereignis.key() == Qt.Key_S:
+            # Einrichtungsmodus von Hand: Taste S (Tastatur dran) — der AP geht
+            # sofort auf, auch wenn ein WLAN-Profil eingerichtet ist.
+            try:
+                wlan_setup.setup_erzwingen()
+            except Exception:                           # noqa: BLE001 - nie toeten
+                pass
+            self.update()
+            return
         super().keyPressEvent(ereignis)
 
     def dimmen(self, maler: QPainter) -> None:
@@ -424,11 +436,14 @@ class PanelFenster(DiagFensterMixin, QWidget):
         maler.fillRect(self.rect(), Qt.black)
         meldung = self._wartemeldung() if not self._testbetrieb else ""
         hinweis = setup_hinweis() if not self._testbetrieb else {}
+        # Netz weg (aber kein Einrichtungs-AP): Meldung mit Grund auf den Schirm.
+        netz = {} if (self._testbetrieb or hinweis) else netz_hinweis()
         # Kommt eine Meldung, wird das letzte Bild NICHT mehr gezeichnet: sonst
         # steht ein Standbild der Instrumente unter „SYSTEMS UNAVAIL" und das
         # Panel sieht halb funktionsfähig aus (real so gesehen, nachdem
         # GlassOut wegbricht).  Ein blankes Feld mit Meldung ist die Wahrheit.
-        if not meldung and not hinweis and self._pixmap is not None and not self._pixmap.isNull():
+        if (not meldung and not hinweis and not netz
+                and self._pixmap is not None and not self._pixmap.isNull()):
             x, y, w, h = self.zielrechteck()
             # Überstand (cover/zoom) wird vom Fenster beschnitten - genau das
             # braucht man, wenn das Bild in einen MIP-Ausschnitt passen soll.
@@ -445,6 +460,12 @@ class PanelFenster(DiagFensterMixin, QWidget):
                                   str(hinweis.get("ssid") or ""),
                                   str(hinweis.get("url") or ""),
                                   str(hinweis.get("fehler") or "")))
+        elif netz:
+            _gedreht_zeichnen(maler, QRectF(self.rect()), self.rotate,
+                              lambda fl: netz_zeichnen(
+                                  maler, fl,
+                                  str(netz.get("meldung") or ""),
+                                  str(netz.get("profil") or "")))
         elif meldung:
             # Erst prüfen, ob am Gerät selbst etwas kaputt ist (fehlendes Modul,
             # kein Schreibrecht, unplausible Uhr): dann zeigt der Bildschirm die
@@ -626,6 +647,13 @@ class CanvasFenster(DiagFensterMixin, QWidget):
             self.hilfen = not self.hilfen
             self.update()
             return
+        if ereignis.key() == Qt.Key_S:
+            try:
+                wlan_setup.setup_erzwingen()
+            except Exception:                           # noqa: BLE001
+                pass
+            self.update()
+            return
         super().keyPressEvent(ereignis)
 
     def keine_bild_sekunden(self, panel_id: str) -> float:
@@ -705,9 +733,10 @@ class CanvasFenster(DiagFensterMixin, QWidget):
         # Hinweis und das Panel sieht halb funktionsfähig aus (real passiert:
         # „kein Splash, aber die Panels sind da").
         hinweis = {} if self._testbetrieb else setup_hinweis()
+        netz = {} if (self._testbetrieb or hinweis) else netz_hinweis()
         for panel_id, teil in self.teile.items():
             ziel = self._teil_flaeche(teil)
-            if (not hinweis and teil["pixmap"] is not None
+            if (not hinweis and not netz and teil["pixmap"] is not None
                     and not teil["pixmap"].isNull()):
                 _bild_gedreht_zeichnen(maler, QRectF(*teil["rect"]), teil["pixmap"],
                                        teil.get("rotate", self.rotate),
@@ -729,6 +758,13 @@ class CanvasFenster(DiagFensterMixin, QWidget):
                             str(hinweis.get("ssid") or ""),
                             str(hinweis.get("url") or ""),
                             str(hinweis.get("fehler") or "")))
+                elif netz:
+                    _gedreht_zeichnen(
+                        maler, QRectF(*teil["rect"]), teil_grad,
+                        lambda fl: netz_zeichnen(
+                            maler, fl,
+                            str(netz.get("meldung") or ""),
+                            str(netz.get("profil") or "")))
                 else:
                     bericht = self.selbstauskunft()
                     if bericht is not None and getattr(bericht, "fehler", False):

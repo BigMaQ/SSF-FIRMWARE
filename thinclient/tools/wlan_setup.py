@@ -34,6 +34,15 @@ from typing import Callable, Optional
 
 STANDARD_STATE = "/run/fdc-wlan-setup.json"
 STANDARD_SSID_PRAEFIX = "FDC-Setup"
+#: Auftrag/Ergebnis fuer „WLAN vom FDC aus einstellen". Der Agent laeuft als ssf
+#: und darf nmcli nicht; er legt den Auftrag hier ab, dieser Dienst (root)
+#: arbeitet ihn ab und schreibt das Ergebnis daneben. /etc/fdc gehoert ssf.
+STANDARD_AUFTRAG = "/etc/fdc/wlan-auftrag.json"
+STANDARD_ERGEBNIS = "/etc/fdc/wlan-ergebnis.json"
+#: „Einrichtungsmodus jetzt" (Taste S am Client oder Klick im FDC). Gilt bis
+#: wieder ein Netz da ist oder die Frist ablaeuft.
+STANDARD_ERZWINGEN = "/etc/fdc/wlan-setup-erzwingen.json"
+ERZWINGEN_GUELTIG_S = 3600.0
 AP_ADRESSE = "192.168.4.1/24"
 AP_IP = "192.168.4.1"
 AP_NAME = "fdc-setup-ap"
@@ -622,20 +631,143 @@ def baue_handler(state_pfad: str, ssid: str,
     return Handler
 
 
+# --------------------------------------------------------- Auftrag vom FDC
+def ergebnis_lesen(pfad: str = STANDARD_ERGEBNIS) -> dict:
+    """Letztes Ergebnis eines FDC-Auftrags ('' wenn keins da ist)."""
+    try:
+        daten = json.loads(Path(pfad).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return {}
+    return daten if isinstance(daten, dict) else {}
+
+
+def auftrag_schreiben(ssid: str, passwort: str = "",
+                      pfad: str = STANDARD_AUFTRAG) -> tuple[bool, str]:
+    """Auftrag „verbinde dich mit diesem WLAN" ablegen (vom Agent gerufen)."""
+    ssid = (ssid or "").strip()
+    if not ssid:
+        return False, "SSID fehlt"
+    try:
+        ziel = Path(pfad)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_text(json.dumps({"ssid": ssid, "passwort": passwort or "",
+                                    "zeit": time.time()}, ensure_ascii=False),
+                        encoding="utf-8")
+    except OSError as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+    return True, f"Auftrag angenommen ({ssid})"
+
+
+def setup_erzwingen(pfad: str = STANDARD_ERZWINGEN) -> bool:
+    """Einrichtungsmodus anfordern — Taste S am Client oder Knopf im FDC."""
+    try:
+        ziel = Path(pfad)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_text(json.dumps({"zeit": time.time()}), encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def erzwingt(pfad: str = STANDARD_ERZWINGEN,
+             gueltig_s: float = ERZWINGEN_GUELTIG_S) -> bool:
+    """Liegt eine Aufforderung vor (und ist sie noch nicht abgelaufen)?"""
+    try:
+        daten = json.loads(Path(pfad).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    try:
+        zeit = float((daten or {}).get("zeit") or 0)
+    except (TypeError, ValueError):
+        return False
+    return bool(zeit) and (time.time() - zeit) < gueltig_s
+
+
+def _erzwingen_loeschen(pfad: str = STANDARD_ERZWINGEN) -> None:
+    try:
+        Path(pfad).unlink()
+    except OSError:
+        pass
+
+
+def profil_ssid() -> str:
+    """Name des eingerichteten WLAN-Profils (leer, wenn keins da ist)."""
+    try:
+        for name in gespeicherte_wlan_profile():
+            if name == AP_NAME or name.startswith("fdc-setup"):
+                continue
+            return name
+    except Exception:                                   # noqa: BLE001 - Anzeige
+        pass
+    return ""
+
+
+def stand() -> dict:
+    """Kurzfassung fuer Agent/FDC: LAN, WLAN, Einrichtungsmodus, Karte."""
+    lan = lan_bereit()
+    wlan = wlan_verbunden() if not lan else False
+    karte = wlan_karte()
+    daten = {"karte": karte, "lan": bool(lan), "wlan": bool(wlan),
+             "stand": entscheide(lan, wlan), "ap_laeuft": bool(ap_laeuft()),
+             "ssid": ap_ssid(), "url": f"http://{AP_IP}",
+             "zustand": zustand_lesen(), "ergebnis": ergebnis_lesen()}
+    if not karte:
+        # Ohne WLAN-Karte (kein Dongle, keine Firmware) kann der
+        # Einrichtungsmodus nicht aufgehen — das muss man sehen, ohne zu raten.
+        daten["hinweis"] = "keine WLAN-Karte (kein Dongle oder Firmware fehlt)"
+    return daten
+
+
 # ---------------------------------------------------------------------------
 # Hintergrund-Prüfung und Start
 # ---------------------------------------------------------------------------
 class Waechter(threading.Thread):
     """Hält den Zustand aktuell: LAN → WLAN → Einrichtungsmodus."""
 
-    def __init__(self, state_pfad: str, ssid: str, intervall: float = PRUEF_S) -> None:
+    def __init__(self, state_pfad: str, ssid: str, intervall: float = PRUEF_S,
+                 auftrag_pfad: str = STANDARD_AUFTRAG,
+                 ergebnis_pfad: str = STANDARD_ERGEBNIS) -> None:
         super().__init__(daemon=True, name="WLAN-Waechter")
         self.state_pfad = state_pfad
         self.ssid = ssid
         self.intervall = intervall
+        self.auftrag_pfad = auftrag_pfad
+        self.ergebnis_pfad = ergebnis_pfad
+        self.erzwingen_pfad = STANDARD_ERZWINGEN
         self._laufen = True
         self.letzter_stand = ""
         self.letzte_netze: list[dict] = []
+
+    def auftrag_bearbeiten(self) -> bool:
+        """Liegt ein Auftrag vom FDC vor? Abarbeiten und Ergebnis hinlegen."""
+        datei = Path(self.auftrag_pfad)
+        try:
+            if not datei.is_file():
+                return False
+            roh = datei.read_text(encoding="utf-8", errors="replace")
+            datei.unlink()                      # einmal abarbeiten
+        except OSError as exc:
+            print(f"[wlan-setup] Auftrag nicht lesbar: {exc}", file=sys.stderr, flush=True)
+            return False
+        try:
+            daten = json.loads(roh or "{}")
+        except ValueError as exc:
+            print(f"[wlan-setup] Auftrag kaputt: {exc}", file=sys.stderr, flush=True)
+            return False
+        ssid = str((daten or {}).get("ssid") or "").strip()
+        passwort = str((daten or {}).get("passwort") or "")
+        if not ssid:
+            return False
+        ok, meldung = verbinden(ssid, passwort)
+        try:
+            Path(self.ergebnis_pfad).write_text(
+                json.dumps({"zeit": time.time(), "ssid": ssid, "ok": bool(ok),
+                            "meldung": meldung}, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+        print(f"[wlan-setup] FDC-Auftrag {ssid!r}: {'ok' if ok else 'Fehler'} — {meldung}",
+              flush=True)
+        return True
 
     def pruefen(self) -> str:
         # Prüfplatz-Schalter: am Schreibtisch liegt immer ein Kabel, sonst käme man
@@ -649,16 +781,40 @@ class Waechter(threading.Thread):
             wlan = wlan_verbunden() if not lan else False
             stand = entscheide(lan, wlan)
         if stand == "lan":
+            _erzwingen_loeschen(self.erzwingen_pfad)
             if ap_laeuft():
                 ap_stoppen()
             zustand_schreiben(self.state_pfad, {"aktiv": False, "stand": "lan",
                                                 "ssid": "", "url": ""})
         elif stand == "wlan":
+            _erzwingen_loeschen(self.erzwingen_pfad)
             if ap_laeuft():
                 ap_stoppen()
             zustand_schreiben(self.state_pfad, {"aktiv": False, "stand": "wlan",
                                                 "ssid": "", "url": f"http://{AP_IP}"})
         else:
+            # Kein LAN, kein WLAN. Zwei Faelle, die NICHT in den Einrichtungsmodus
+            # gehoeren: es ist gar keine WLAN-Karte da, oder ein eingerichtetes
+            # WLAN ist nur gerade nicht erreichbar (Router aus). Beides zeigt
+            # eine Meldung auf den Schirm; den AP gibt es erst auf Aufforderung
+            # (Taste S am Client, Knoepfe im FDC/Agent).
+            zwang = erzwingt(self.erzwingen_pfad)
+            profil = profil_ssid()
+            meldung = ""
+            if not wlan_karte():
+                meldung = "kein_adapter"
+            elif profil and not zwang:
+                meldung = "wlan_nicht_erreichbar"
+            if meldung and not zwang:
+                if ap_laeuft():
+                    ap_stoppen()
+                zustand_schreiben(self.state_pfad, {
+                    "aktiv": False, "stand": "verloren", "meldung": meldung,
+                    "profil": profil, "ssid": "", "url": "",
+                    "hinweis": ("S für Setup drücken" if meldung == "wlan_nicht_erreichbar"
+                                else "LAN-Kabel einstecken — Dongle/Firmware prüfen")})
+                self.letzter_stand = stand
+                return stand
             fehler = ""
             if not ap_laeuft():
                 # WICHTIG: erst scannen, dann den AP hochziehen.  Im AP-Modus kann
@@ -693,19 +849,27 @@ class Waechter(threading.Thread):
                                                 "ssid": self.ssid,
                                                 "url": f"http://{AP_IP}",
                                                 "netze": self.letzte_netze[:24],
-                                                "fehler": fehler,
+                                                "fehler": fehler, "meldung": "",
+                                                "profil": "",
                                                 "hinweis": "LAN nutzen oder WLAN einrichten"})
         self.letzter_stand = stand
         return stand
 
     def run(self) -> None:
         time.sleep(KARENZ_S)
+        # Der volle Durchlauf bleibt bei jedem intervall (30 s); ein Auftrag vom
+        # FDC wird aber im 2-Sekunden-Takt abgeholt, damit das Klicken im FDC
+        # nicht bis zu einer halben Minute auf eine Wirkung wartet.
+        naechste_pruefung = 0.0
         while self._laufen:
             try:
-                self.pruefen()
+                self.auftrag_bearbeiten()
+                if time.monotonic() >= naechste_pruefung:
+                    self.pruefen()
+                    naechste_pruefung = time.monotonic() + self.intervall
             except Exception as exc:                        # noqa: BLE001 - nie sterben
                 print(f"[wlan-setup] Prüfung fehlgeschlagen: {exc}", file=sys.stderr, flush=True)
-            time.sleep(self.intervall)
+            time.sleep(min(2.0, self.intervall))
 
     def stoppen(self) -> None:
         self._laufen = False
