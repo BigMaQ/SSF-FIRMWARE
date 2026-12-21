@@ -616,6 +616,8 @@ def _installieren_gesperrt(manifest: dict, manifest_url: str, basis: str, ziel: 
     # Wyse 3040: Haenger bei shutdown/reboot (Halb-Aus) — gehoert auf jede Kiste,
     # auch auf die schon betankten (die kommen hierueber ran, nicht ueber firstboot).
     netzteil = netzteil_fix()
+    # SDIO-WLAN hochziehen (Werkskarte im M.2-Steckplatz) + Befund ablegen
+    wlan_treiber = wlan_treiber_wecken()
     zustand_schreiben(state_pfad, {"stand": time.time(),
                                    "verfuegbar": False,
                                    "aktuell": str(manifest["version"]),
@@ -626,10 +628,11 @@ def _installieren_gesperrt(manifest: dict, manifest_url: str, basis: str, ziel: 
                                    "zeit": zeit,
                                    "module": module,
                                    "netzteil": netzteil,
+                                   "wlan_treiber": wlan_treiber,
                                    "fehler": ""})
     return {**ergebnis, "installiert": True, "aktuell": str(manifest["version"]),
             "units": units, "rechte": rechte, "zeit": zeit, "module": module,
-            "netzteil": netzteil}
+            "netzteil": netzteil, "wlan_treiber": wlan_treiber}
 
 
 #: Merker + Zieldateien des Wyse-3040-Netzteil-Fixes.
@@ -689,6 +692,73 @@ def netzteil_fix(marke: str = WYSE_MARKE, modprobe: str = WYSE_MODPROBE,
         Path(marke).write_text("dw_dmac blacklistet, acpi=force\n", encoding="utf-8")
         return "gesetzt"
     except (OSError, ValueError):
+        return ""
+
+
+WLAN_BERICHT = "/etc/fdc/wlan-treiber.json"
+
+
+def wlan_treiber_wecken(bericht: str = WLAN_BERICHT) -> str:
+    """SDIO-WLAN hochziehen und den Befund ablegen (Wyse 3040, Marvell 88W8897).
+
+    Die Werks-Karte sitzt im M.2-Steckplatz und spricht SDIO — sie steht weder
+    in lspci noch in lsusb, deshalb blieb sie bisher unentdeckt.  Ohne
+    ``mwifiex_sdio`` und ``mrvl/sd8897_uapsta.bin`` gibt es kein wlanX, und die
+    Oberflaeche meldet faelschlich „keine WLAN-Karte".  Laeuft als root beim
+    OTA-Einbau mit; der Befund landet in einer JSON, die /wlan mitliefert.
+    Rueckgabe: kurze Zusammenfassung (leer, wenn nichts zu tun war).
+    """
+    daten = {"zeit": time.time()}
+    try:
+        basis = Path("/sys/bus/sdio/devices")
+        geraete = []
+        if basis.exists():
+            for g in sorted(basis.glob("*")):
+                def lies(name: str, g=g) -> str:
+                    try:
+                        return (g / name).read_text().strip()
+                    except OSError:
+                        return ""
+                geraete.append({"id": g.name, "vendor": lies("vendor"),
+                                "device": lies("device")})
+        daten["sdio"] = geraete
+        if not geraete:
+            daten["ergebnis"] = "kein SDIO-Modul auf dem Bus"
+        # Treiber laden (zwei Namen: der Bus-Treiber und der gemeinsame Teil)
+        geladen = []
+        for modul in ("mwifiex_sdio", "mwifiex"):
+            try:
+                r = subprocess.run(["modprobe", modul], timeout=25, check=False,
+                                   capture_output=True)
+                geladen.append({"modul": modul, "rc": r.returncode,
+                                "fehler": (r.stderr or b"").decode("utf-8", "replace")
+                                .strip()[:200]})
+            except (OSError, subprocess.SubprocessError) as exc:
+                geladen.append({"modul": modul, "rc": -1, "fehler": str(exc)[:200]})
+        daten["modprobe"] = geladen
+        # Firmware vorhanden?
+        daten["firmware"] = sorted(
+            p.name for p in Path("/lib/firmware/mrvl").glob("*8897*")
+        ) if Path("/lib/firmware/mrvl").exists() else []
+        # Netdevs jetzt
+        netz = Path("/sys/class/net")
+        daten["netdevs"] = sorted(p.name for p in netz.glob("*")) if netz.exists() else []
+        # Kernel-Log (hier sind wir root — der Agent sieht dmesg oft nicht)
+        try:
+            r = subprocess.run(["dmesg"], timeout=10, check=False, capture_output=True)
+            zeilen = (r.stdout or b"").decode("utf-8", "replace").splitlines()
+            daten["dmesg"] = [z.strip()[-180:] for z in zeilen
+                              if any(w in z.lower() for w in ("mwifiex", "sdio", "8897",
+                                                              "firmware", "mmc1"))][-12:]
+        except (OSError, subprocess.SubprocessError):
+            daten["dmesg"] = []
+        daten["ergebnis"] = "mwifiex geladen" if any(
+            g["rc"] == 0 for g in geladen) else "mwifiex nicht ladbar"
+        Path(bericht).parent.mkdir(parents=True, exist_ok=True)
+        Path(bericht).write_text(json.dumps(daten, ensure_ascii=False, indent=1),
+                                 encoding="utf-8")
+        return daten["ergebnis"]
+    except (OSError, ValueError) as exc:
         return ""
 
 

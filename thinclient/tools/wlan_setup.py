@@ -227,7 +227,16 @@ def wlan_hardware() -> dict:
     except (OSError, subprocess.SubprocessError):
         pass
     sdio = sdio_geraete()
+    # Befund des letzten OTA-Laufs (als root): Modul/Firmware/dmesg — was der
+    # Agent selbst nicht sehen darf.
+    bericht = {}
+    try:
+        import json as _json
+        bericht = _json.loads(Path("/etc/fdc/wlan-treiber.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        bericht = {}
     return {"netdevs": netdevs, "wlan_netdev": wlan_karte(), "sdio": sdio,
+            "treiber_bericht": bericht,
             "usb_anzahl": len(usb), "usb_wlan": kandidaten, "rfkill": rfkill,
             # Damit „3 Geraete, aber welche?" nicht wieder offen bleibt.
             "usb_liste": [{"id": g["id"], "name": g["name"]} for g in usb][:12],

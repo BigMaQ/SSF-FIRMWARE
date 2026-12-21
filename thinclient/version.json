@@ -1,7 +1,7 @@
 {
-  "version": "0.12.35",
+  "version": "0.12.36",
   "datum": "2026-12-21",
-  "hinweis": "Netzverlust-Meldung im Einrichtungsfenster, Netzteil-Fix (dw_dmac/acpi=force), WLAN-Auskunft mit SDIO-Modulen",
+  "hinweis": "SDIO-WLAN (Werkskarte) hochziehen + Befund in /wlan",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -35,13 +35,13 @@
     },
     {
       "pfad": "tools/wlan_setup.py",
-      "sha256": "62f140965f873f66a72dbfc8cd6991589c588c55e63d8ea9b62d692c9d8ca29f",
-      "bytes": 45464
+      "sha256": "79243caf32a65946006725be8ff285682b2c98d10eb47b83f4c46cc56356d765",
+      "bytes": 45825
     },
     {
       "pfad": "tools/ota_update.py",
-      "sha256": "cc76e0eb6ee0e2502fb0eb3e36e2ecac97cf144e7c9e6cb8f731454abb05601a",
-      "bytes": 40551
+      "sha256": "36b0f5d836fc6de1d177f5d0aedb328f450f740d162490c0a17992ecb62a7b78",
+      "bytes": 44093
     },
     {
       "pfad": "tools/geraet_ident.py",
