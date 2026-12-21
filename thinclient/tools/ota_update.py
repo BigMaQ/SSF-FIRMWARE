@@ -772,14 +772,72 @@ def wlan_firmware_nachziehen(ziel: str = WLAN_FIRMWARE_ZIEL) -> str:
     return ""
 
 
+def wlan_autoload_setzen(pfad: str = "/etc/modules-load.d/fdc-wlan.conf") -> str:
+    """mwifiex_sdio beim Booten laden lassen.
+
+    Nach einem Tastatur-/Lampe-Test (22.12.) kam die Karte erst per modprobe
+    hoch; ohne Autoload fehlt mlan0 nach dem Neustart.  Die Datei ist
+    idempotent — sie wird nur geschrieben, wenn sie fehlt.
+    """
+    ziel = Path(pfad)
+    try:
+        if ziel.exists() and "mwifiex_sdio" in ziel.read_text(encoding="utf-8"):
+            return "schon da"
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_text("mwifiex_sdio\n", encoding="utf-8")
+        return "gesetzt"
+    except OSError as exc:
+        WLAN_FIRMWARE_LOG.append("autoload: " + str(exc)[:100])
+        return ""
+
+
+def wlan_netdev_vorhanden() -> bool:
+    """Laeuft schon ein WLAN-Netdev (mlan0/wlan0)?  Dann nichts anfassen."""
+    try:
+        return any(p.name.startswith(("mlan", "wlan"))
+                   for p in Path("/sys/class/net").glob("*"))
+    except OSError:
+        return False
+
+
 def wlan_modul_neu_laden() -> None:
-    """mwifiex_sdio neu laden, damit eine nachgezogene Firmware greift."""
-    for befehl in (["modprobe", "-r", "mwifiex_sdio"], ["modprobe", "mwifiex_sdio"]):
+    """mwifiex_sdio neu laden, damit eine nachgezogene Firmware greift.
+
+    Fasst die Karte NICHT an, wenn schon ein WLAN-Netdev laeuft: entladen im
+    Betrieb endet in ``probe ... failed with error -16`` (EBUSY) und die Karte
+    ist weg, bis der Client neu startet (Befund 22.12. mit 0.12.42).
+    """
+    if wlan_netdev_vorhanden():
+        return
+    for befehl in (["modprobe", "mwifiex_sdio"],):
         try:
             subprocess.run(befehl, timeout=30, check=False,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
             continue
+
+
+def wlan_karte_anbinden() -> str:
+    """SDIO-Karte wieder an mwifiex_sdio binden (Rettung nach Fehl-Probe).
+
+    Nach ``probe failed with error -16`` steht die Karte als "card is removed"
+    da.  Ein Schreibzugriff auf .../drivers/mwifiex_sdio/bind loest den Probe
+    erneut aus.  Rueckgabe: kurzer Befund ("" = nichts versucht).
+    """
+    if wlan_netdev_vorhanden():
+        return "Netdev laeuft"
+    bind = Path("/sys/bus/sdio/drivers/mwifiex_sdio/bind")
+    if not bind.exists():
+        return ""
+    for geraet in sorted(Path("/sys/bus/sdio/devices").glob("*")):
+        try:
+            bind.write_text(geraet.name, encoding="utf-8")
+        except OSError as exc:
+            WLAN_FIRMWARE_LOG.append("bind %s: %s" % (geraet.name, str(exc)[:80]))
+            continue
+        if wlan_netdev_vorhanden():
+            return "gebunden: " + geraet.name
+    return ""
 
 
 def wlan_treiber_wecken(bericht: str = WLAN_BERICHT) -> str:
@@ -808,10 +866,14 @@ def wlan_treiber_wecken(bericht: str = WLAN_BERICHT) -> str:
         daten["sdio"] = geraete
         if not geraete:
             daten["ergebnis"] = "kein SDIO-Modul auf dem Bus"
+        # Treiber beim Booten laden lassen (sonst fehlt mlan0 nach dem Neustart)
+        daten["autoload"] = wlan_autoload_setzen()
         # Firmware zuerst: ohne sie laedt das Modul, legt aber kein Netdev an.
         daten["firmware_aktion"] = wlan_firmware_nachziehen()
         daten["firmware_log"] = list(WLAN_FIRMWARE_LOG[-8:])
-        if daten["firmware_aktion"]:
+        # NUR neu laden, wenn wirklich etwas dazukam.  "schon da" ist auch ein
+        # Text — damit hat der Reload die laufende Karte entladen (EBUSY, -16).
+        if daten["firmware_aktion"] in ("per apt", "aus dem OTA-Paket", "direkt geholt"):
             wlan_modul_neu_laden()
         # Treiber laden (zwei Namen: der Bus-Treiber und der gemeinsame Teil)
         geladen = []
@@ -825,6 +887,8 @@ def wlan_treiber_wecken(bericht: str = WLAN_BERICHT) -> str:
             except (OSError, subprocess.SubprocessError) as exc:
                 geladen.append({"modul": modul, "rc": -1, "fehler": str(exc)[:200]})
         daten["modprobe"] = geladen
+        if not wlan_netdev_vorhanden() and geraete:
+            daten["anbinden"] = wlan_karte_anbinden()
         # Firmware vorhanden?
         daten["firmware"] = sorted(
             p.name for p in Path("/lib/firmware/mrvl").glob("*8897*")

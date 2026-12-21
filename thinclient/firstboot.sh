@@ -155,6 +155,8 @@ fi
 # Firmware reist im Kit mit, weil firmware-misc-nonfree hier nicht ankam und
 # ohne mrvl/sd8897_uapsta.bin kein mlan0 entsteht (Befund 21.12.: Karte auf dem
 # SDIO-Bus sichtbar, Modul laedt, aber "firmware load failed -2").
+mkdir -p /etc/modules-load.d 2>/dev/null || true
+echo mwifiex_sdio > /etc/modules-load.d/fdc-wlan.conf 2>/dev/null || true
 if [ -d /root/fdc-iso/firmware/mrvl ]; then
     install -d /lib/firmware/mrvl 2>/dev/null || true
     for FW in /root/fdc-iso/firmware/mrvl/*.bin; do

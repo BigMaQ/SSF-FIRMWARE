@@ -1,7 +1,7 @@
 {
-  "version": "0.12.42",
+  "version": "0.12.43",
   "datum": "2026-12-21",
-  "hinweis": "F9 schaltet alle Panels, Meldungen in Clientsprache",
+  "hinweis": "WLAN-Karte bleibt an, Autoload beim Booten",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -40,8 +40,8 @@
     },
     {
       "pfad": "tools/ota_update.py",
-      "sha256": "74ee94fc27a88278331c0ce23a9213f6f03e5e1e8dff6cce2cc5d02bb1ecdfc2",
-      "bytes": 48323
+      "sha256": "72b244fbfa9c5bd8d10f4d0f52b515982e7e389adab0518d3d2ca694855033df",
+      "bytes": 50918
     },
     {
       "pfad": "tools/geraet_ident.py",
@@ -115,8 +115,8 @@
     },
     {
       "pfad": "firstboot.sh",
-      "sha256": "ef3c027e462934ddd67b4c0af3f7d16574e8f17498cacb68cadb6d3293386fd5",
-      "bytes": 20188
+      "sha256": "dce88758fcad3af79b3b0e9092136e760838834fe9c67eff9f3e727f78e6f053",
+      "bytes": 20311
     }
   ]
 }
