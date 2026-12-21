@@ -704,6 +704,8 @@ WLAN_FIRMWARE_ZIEL = "/lib/firmware/mrvl/sd8897_uapsta.bin"
 #: den Quellen): direkt aus dem linux-firmware-Baum holen.
 WLAN_FIRMWARE_URL = ("https://git.kernel.org/pub/scm/linux/kernel/git/firmware/"
                      "linux-firmware.git/plain/mrvl/sd8897_uapsta.bin")
+#: Kurzprotokoll der Firmware-Beschaffung (landet im /wlan-Bericht).
+WLAN_FIRMWARE_LOG: list = []
 
 
 def wlan_firmware_nachziehen(ziel: str = WLAN_FIRMWARE_ZIEL) -> str:
@@ -724,14 +726,27 @@ def wlan_firmware_nachziehen(ziel: str = WLAN_FIRMWARE_ZIEL) -> str:
     for befehl in (["apt-get", "update", "-qq"],
                    ["apt-get", "install", "-y", "-qq", "firmware-misc-nonfree"]):
         try:
-            subprocess.run(befehl, timeout=240, check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
-        except (OSError, subprocess.SubprocessError):
+            lauf = subprocess.run(befehl, timeout=240, check=False,
+                                  capture_output=True,
+                                  env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+            WLAN_FIRMWARE_LOG.append("apt rc=%s %s" % (
+                lauf.returncode,
+                ((lauf.stderr or b"").decode("utf-8", "replace").strip()[-120:])))
+        except (OSError, subprocess.SubprocessError) as exc:
+            WLAN_FIRMWARE_LOG.append("apt %s: %s" % (befehl[0], str(exc)[:80]))
             continue
         if datei.exists() and datei.stat().st_size > 1000:
             return "per apt"
-    # 2) Datei direkt holen
+    # 2) Aus dem eigenen Paket kopieren (kommt mit dem OTA mit, kein Netz noetig)
+    try:
+        neben = Path(__file__).resolve().parent.parent / "firmware" / "mrvl" / WLAN_FIRMWARE_NAME
+        if neben.exists() and neben.stat().st_size > 1000:
+            datei.parent.mkdir(parents=True, exist_ok=True)
+            datei.write_bytes(neben.read_bytes())
+            return "aus dem OTA-Paket"
+    except OSError as exc:
+        WLAN_FIRMWARE_LOG.append("paket: " + str(exc)[:100])
+    # 3) Datei direkt holen
     try:
         datei.parent.mkdir(parents=True, exist_ok=True)
         with urllib.request.urlopen(WLAN_FIRMWARE_URL, timeout=60) as antwort:
@@ -739,8 +754,9 @@ def wlan_firmware_nachziehen(ziel: str = WLAN_FIRMWARE_ZIEL) -> str:
         if inhalt and len(inhalt) > 1000:
             datei.write_bytes(inhalt)
             return "direkt geholt"
-    except (OSError, urllib.error.URLError, ValueError):
-        pass
+        WLAN_FIRMWARE_LOG.append("download: nur %d Bytes" % len(inhalt or b""))
+    except (OSError, urllib.error.URLError, ValueError) as exc:
+        WLAN_FIRMWARE_LOG.append("download: " + str(exc)[:120])
     return ""
 
 
@@ -782,6 +798,7 @@ def wlan_treiber_wecken(bericht: str = WLAN_BERICHT) -> str:
             daten["ergebnis"] = "kein SDIO-Modul auf dem Bus"
         # Firmware zuerst: ohne sie laedt das Modul, legt aber kein Netdev an.
         daten["firmware_aktion"] = wlan_firmware_nachziehen()
+        daten["firmware_log"] = list(WLAN_FIRMWARE_LOG[-8:])
         if daten["firmware_aktion"]:
             wlan_modul_neu_laden()
         # Treiber laden (zwei Namen: der Bus-Treiber und der gemeinsame Teil)

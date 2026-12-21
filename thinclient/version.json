@@ -1,7 +1,7 @@
 {
-  "version": "0.12.39",
+  "version": "0.12.40",
   "datum": "2026-12-21",
-  "hinweis": "WLAN-Firmware nachziehen (zweiter Lauf)",
+  "hinweis": "WLAN-Firmware im Paket, Protokoll im /wlan-Bericht",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -40,8 +40,8 @@
     },
     {
       "pfad": "tools/ota_update.py",
-      "sha256": "0f65768b967883d611351222f5c688768c2084b09a3c8c647dfd80cad97336ed",
-      "bytes": 46870
+      "sha256": "133f41812af8d33e03a6d81253fcd955b7224ce32bd90dd7ee3974438469ed01",
+      "bytes": 47899
     },
     {
       "pfad": "tools/geraet_ident.py",
@@ -72,6 +72,11 @@
       "pfad": "wait-for-x.sh",
       "sha256": "4d878462bd1aeac96fc13d68ee61a4aa57fd68f50d95e8506e1e7a047a93d471",
       "bytes": 364
+    },
+    {
+      "pfad": "firmware/mrvl/sd8897_uapsta.bin",
+      "sha256": "c366b003c8dbc07605fc6f8d1344f560c981afa2af38913a16c7525dc78f61a3",
+      "bytes": 717068
     },
     {
       "pfad": "serial-erzeugen.sh",
