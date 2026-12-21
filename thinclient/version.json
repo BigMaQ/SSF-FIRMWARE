@@ -1,7 +1,7 @@
 {
-  "version": "0.12.37",
+  "version": "0.12.38",
   "datum": "2026-12-21",
-  "hinweis": "WLAN-Treiberbefund (SDIO) erheben",
+  "hinweis": "WLAN-Firmware fuer die Werkskarte nachziehen",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -40,8 +40,8 @@
     },
     {
       "pfad": "tools/ota_update.py",
-      "sha256": "36b0f5d836fc6de1d177f5d0aedb328f450f740d162490c0a17992ecb62a7b78",
-      "bytes": 44093
+      "sha256": "0f65768b967883d611351222f5c688768c2084b09a3c8c647dfd80cad97336ed",
+      "bytes": 46870
     },
     {
       "pfad": "tools/geraet_ident.py",

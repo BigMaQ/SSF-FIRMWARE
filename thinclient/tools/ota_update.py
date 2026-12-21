@@ -696,6 +696,62 @@ def netzteil_fix(marke: str = WYSE_MARKE, modprobe: str = WYSE_MODPROBE,
 
 
 WLAN_BERICHT = "/etc/fdc/wlan-treiber.json"
+#: Firmware der Werks-WLAN-Karte (Marvell 88W8897, SDIO) — fehlt sie, laedt
+#: mwifiex_sdio zwar, legt aber kein Netdev an ("failed to load ... -2").
+WLAN_FIRMWARE_NAME = "sd8897_uapsta.bin"
+WLAN_FIRMWARE_ZIEL = "/lib/firmware/mrvl/sd8897_uapsta.bin"
+#: Notnagel, wenn das Paket nicht installierbar ist (non-free-firmware fehlt in
+#: den Quellen): direkt aus dem linux-firmware-Baum holen.
+WLAN_FIRMWARE_URL = ("https://git.kernel.org/pub/scm/linux/kernel/git/firmware/"
+                     "linux-firmware.git/plain/mrvl/sd8897_uapsta.bin")
+
+
+def wlan_firmware_nachziehen(ziel: str = WLAN_FIRMWARE_ZIEL) -> str:
+    """Firmware der SDIO-WLAN-Karte besorgen (Befund 21.12.).
+
+    Auf der Kiste lud ``mwifiex_sdio`` sauber, aber im Kernel-Log stand
+    ``Direct firmware load for mrvl/sd8897_uapsta.bin failed with error -2``:
+    ``firmware-misc-nonfree`` war nicht installiert.  Erst der Paketweg, dann
+    die Datei direkt.  Rueckgabe: was geklappt hat ("" = nichts getan).
+    """
+    datei = Path(ziel)
+    try:
+        if datei.exists() and datei.stat().st_size > 1000:
+            return "schon da"
+    except OSError:
+        pass
+    # 1) Paketweg (bringt auch die Nachbardateien mit)
+    for befehl in (["apt-get", "update", "-qq"],
+                   ["apt-get", "install", "-y", "-qq", "firmware-misc-nonfree"]):
+        try:
+            subprocess.run(befehl, timeout=240, check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if datei.exists() and datei.stat().st_size > 1000:
+            return "per apt"
+    # 2) Datei direkt holen
+    try:
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(WLAN_FIRMWARE_URL, timeout=60) as antwort:
+            inhalt = antwort.read()
+        if inhalt and len(inhalt) > 1000:
+            datei.write_bytes(inhalt)
+            return "direkt geholt"
+    except (OSError, urllib.error.URLError, ValueError):
+        pass
+    return ""
+
+
+def wlan_modul_neu_laden() -> None:
+    """mwifiex_sdio neu laden, damit eine nachgezogene Firmware greift."""
+    for befehl in (["modprobe", "-r", "mwifiex_sdio"], ["modprobe", "mwifiex_sdio"]):
+        try:
+            subprocess.run(befehl, timeout=30, check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            continue
 
 
 def wlan_treiber_wecken(bericht: str = WLAN_BERICHT) -> str:
@@ -724,6 +780,10 @@ def wlan_treiber_wecken(bericht: str = WLAN_BERICHT) -> str:
         daten["sdio"] = geraete
         if not geraete:
             daten["ergebnis"] = "kein SDIO-Modul auf dem Bus"
+        # Firmware zuerst: ohne sie laedt das Modul, legt aber kein Netdev an.
+        daten["firmware_aktion"] = wlan_firmware_nachziehen()
+        if daten["firmware_aktion"]:
+            wlan_modul_neu_laden()
         # Treiber laden (zwei Namen: der Bus-Treiber und der gemeinsame Teil)
         geladen = []
         for modul in ("mwifiex_sdio", "mwifiex"):
