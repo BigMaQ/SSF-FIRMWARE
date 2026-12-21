@@ -132,7 +132,8 @@ def wlan_karte() -> str:
 
 #: USB-Hersteller, die (fast) immer WLAN-Adapter sind.  Nur ein Notnagel fuer
 #: Dongles, deren Produktname nichts hergibt.
-_WLAN_USB_HERSTELLER = ("0bda", "148f", "0cf3", "7392", "2357", "0846", "04ca")
+_WLAN_USB_HERSTELLER = ("0bda", "148f", "0cf3", "7392", "2357", "0846", "04ca",
+                        "0e8d", "2001", "13d3", "0411")
 _WLAN_WOERTER = ("wireless", "wlan", "wifi", "wi-fi", "802.11", "802.11n",
                  "802.11ac", "aircrack", "wlan adapter")
 
@@ -162,6 +163,31 @@ def usb_geraete() -> list[dict]:
         geraete.append({"id": hersteller_id + ":" + produkt_id,
                         "hersteller": hersteller_id, "name": name})
     return geraete
+
+
+def sdio_geraete(basis: str = "/sys/bus/sdio/devices") -> list:
+    """Module im M.2-Steckplatz (SDIO) — beim Wyse 3040 der EINZIGE Weg zu WLAN.
+
+    Der M.2-E-Steckplatz der 3040 kann nur SDIO; das Werksmodul ist ein
+    AzureWave AW-CM389MA (Marvell 8897).  Solche Karten stehen WEDER in lspci
+    noch in lsusb — ohne Treiber/Firmware sieht man sie nur hier.  Deshalb
+    reicht „kein wlanX, kein Dongle" nicht als Beweis, dass keine Karte steckt.
+    """
+    ergebnis = []
+    verzeichnis = Path(basis)
+    try:
+        eintraege = sorted(verzeichnis.glob("*")) if verzeichnis.exists() else []
+    except OSError:
+        eintraege = []
+    for geraet in eintraege:
+        def lies(name: str) -> str:
+            try:
+                return (geraet / name).read_text().strip()
+            except OSError:
+                return ""
+        ergebnis.append({"id": geraet.name, "vendor": lies("vendor"),
+                         "device": lies("device"), "name": lies("name")})
+    return ergebnis
 
 
 def wlan_hardware() -> dict:
@@ -200,8 +226,11 @@ def wlan_hardware() -> dict:
                 firmware_fehlt.append(zeile.strip()[-160:])
     except (OSError, subprocess.SubprocessError):
         pass
-    return {"netdevs": netdevs, "wlan_netdev": wlan_karte(),
+    sdio = sdio_geraete()
+    return {"netdevs": netdevs, "wlan_netdev": wlan_karte(), "sdio": sdio,
             "usb_anzahl": len(usb), "usb_wlan": kandidaten, "rfkill": rfkill,
+            # Damit „3 Geraete, aber welche?" nicht wieder offen bleibt.
+            "usb_liste": [{"id": g["id"], "name": g["name"]} for g in usb][:12],
             "firmware_fehlt": firmware_fehlt[:5]}
 
 
@@ -803,9 +832,16 @@ def stand() -> dict:
                                 "legt kein wlanX an — Treiber oder Firmware fehlt")
             if hw.get("firmware_fehlt"):
                 daten["hinweis"] += " (dmesg: Firmware fehlt)"
+        elif hw.get("sdio"):
+            module = ", ".join((g.get("name") or g.get("id") or "?")
+                               for g in hw["sdio"][:3])
+            daten["hinweis"] = ("WLAN-Modul im M.2-Steckplatz steckt (" + module +
+                                "), aber der Kernel legt kein wlanX an — "
+                                "Treiber/Firmware fehlt (mwifiex_sdio)")
         else:
-            daten["hinweis"] = ("keine WLAN-Karte — kein WLAN-Dongle am USB "
-                                "(%d USB-Geraet(e) insgesamt)" % int(hw.get("usb_anzahl") or 0))
+            daten["hinweis"] = ("keine WLAN-Karte — kein Modul im M.2-Steckplatz, "
+                                "kein WLAN-Dongle am USB (%d USB-Geraet(e) insgesamt)"
+                                % int(hw.get("usb_anzahl") or 0))
     return daten
 
 

@@ -613,6 +613,9 @@ def _installieren_gesperrt(manifest: dict, manifest_url: str, basis: str, ziel: 
     # Fehlende Python-Module nachziehen (z. B. python3-websocket): ohne das
     # bleibt das Panel schwarz, und ein OTA allein kann es nicht reparieren.
     module = module_installieren()
+    # Wyse 3040: Haenger bei shutdown/reboot (Halb-Aus) — gehoert auf jede Kiste,
+    # auch auf die schon betankten (die kommen hierueber ran, nicht ueber firstboot).
+    netzteil = netzteil_fix()
     zustand_schreiben(state_pfad, {"stand": time.time(),
                                    "verfuegbar": False,
                                    "aktuell": str(manifest["version"]),
@@ -622,9 +625,71 @@ def _installieren_gesperrt(manifest: dict, manifest_url: str, basis: str, ziel: 
                                    "rechte": rechte,
                                    "zeit": zeit,
                                    "module": module,
+                                   "netzteil": netzteil,
                                    "fehler": ""})
     return {**ergebnis, "installiert": True, "aktuell": str(manifest["version"]),
-            "units": units, "rechte": rechte, "zeit": zeit, "module": module}
+            "units": units, "rechte": rechte, "zeit": zeit, "module": module,
+            "netzteil": netzteil}
+
+
+#: Merker + Zieldateien des Wyse-3040-Netzteil-Fixes.
+WYSE_MARKE = "/etc/fdc/.wyse-power-fix"
+WYSE_MODPROBE = "/etc/modprobe.d/fdc-wyse3040.conf"
+GRUB_DATEI = "/etc/default/grub"
+WYSE_MODPROBE_TEXT = (
+    "# Dell Wyse 3040 / Intel Cherry Trail: dw_dmac haengt bei shutdown/reboot\n"
+    "blacklist dw_dmac_core\n"
+    "install dw_dmac /bin/true\n"
+    "install dw_dmac_core /bin/true\n"
+)
+
+
+def netzteil_fix(marke: str = WYSE_MARKE, modprobe: str = WYSE_MODPROBE,
+                 grub: str = GRUB_DATEI) -> str:
+    """Wyse 3040: Haenger bei Neustart/Abschalten wegnehmen (Befund 19./20.12.).
+
+    Der Client bleibt im „Halb-Aus" stehen — System unten, Rechner an, Schirm
+    schwarz, nur Netzschalter-Reset hilft.  Ursache ist der HSUART/DMA-Treiber
+    (``dw_dmac``) der Cherry-Trail-Kisten (Wyse 3040 / UP Board).  Loesung aus
+    der Community: Modul blacklisten, ``acpi=force`` in die Kernelzeile,
+    initramfs neu bauen.
+
+    Laeuft beim OTA-Einbau mit (also auch auf schon betankten Clients); die
+    frisch betankten bekommen es in ``firstboot.sh`` vor dem ersten Neustart.
+    Rueckgabe: ``"gesetzt"``, ``"schon da"`` oder ``""`` (nichts passiert).
+    """
+    try:
+        if Path(marke).exists():
+            return "schon da"
+        mod = Path(modprobe)
+        mod.parent.mkdir(parents=True, exist_ok=True)
+        if not mod.exists() or "dw_dmac_core" not in mod.read_text(errors="ignore"):
+            mod.write_text(WYSE_MODPROBE_TEXT, encoding="utf-8")
+        g = Path(grub)
+        if g.exists():
+            text = g.read_text(encoding="utf-8", errors="ignore")
+            if "acpi=force" not in text:
+                zeilen = []
+                for zeile in text.splitlines():
+                    if zeile.startswith("GRUB_CMDLINE_LINUX_DEFAULT="):
+                        rumpf = zeile.split("=", 1)[1].strip().strip('"')
+                        zeile = f'GRUB_CMDLINE_LINUX_DEFAULT="{rumpf} acpi=force"'.replace(
+                            '=" ', '="')
+                    zeilen.append(zeile)
+                if not any(z.startswith("GRUB_CMDLINE_LINUX_DEFAULT=") for z in zeilen):
+                    zeilen.append('GRUB_CMDLINE_LINUX_DEFAULT="quiet acpi=force"')
+                g.write_text("\n".join(zeilen) + "\n", encoding="utf-8")
+        for befehl in (["update-initramfs", "-u"], ["update-grub"]):
+            try:
+                subprocess.run(befehl, timeout=180, check=False,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                continue
+        Path(marke).parent.mkdir(parents=True, exist_ok=True)
+        Path(marke).write_text("dw_dmac blacklistet, acpi=force\n", encoding="utf-8")
+        return "gesetzt"
+    except (OSError, ValueError):
+        return ""
 
 
 def units_installieren(ziel: str = STANDARD_ZIEL,

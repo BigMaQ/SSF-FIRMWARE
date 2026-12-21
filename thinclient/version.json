@@ -1,7 +1,7 @@
 {
-  "version": "0.12.34",
-  "datum": "2026-12-20",
-  "hinweis": "WLAN-Hardware-Auskunft, Monitor-Fix im Bildschirmfoto",
+  "version": "0.12.35",
+  "datum": "2026-12-21",
+  "hinweis": "Netzverlust-Meldung im Einrichtungsfenster, Netzteil-Fix (dw_dmac/acpi=force), WLAN-Auskunft mit SDIO-Modulen",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "dd84a53aad73055d8c269c2dac265d02ef18efec8bec37f41efac286ba39a3ad",
-      "bytes": 70666
+      "sha256": "b2e0b90b90494aff3a1ddd18cc22caee0bacf0a5d835a21404bb87be55222bb9",
+      "bytes": 71850
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -35,13 +35,13 @@
     },
     {
       "pfad": "tools/wlan_setup.py",
-      "sha256": "2fbdc894919835e568af11aa45f80c8180745077ff0ac375de06715610399501",
-      "bytes": 43755
+      "sha256": "62f140965f873f66a72dbfc8cd6991589c588c55e63d8ea9b62d692c9d8ca29f",
+      "bytes": 45464
     },
     {
       "pfad": "tools/ota_update.py",
-      "sha256": "91df34c5ff06943ffc905aebf7c69032e24a2ab20dc6b33bfc56e120709462fc",
-      "bytes": 37442
+      "sha256": "cc76e0eb6ee0e2502fb0eb3e36e2ecac97cf144e7c9e6cb8f731454abb05601a",
+      "bytes": 40551
     },
     {
       "pfad": "tools/geraet_ident.py",
@@ -110,8 +110,8 @@
     },
     {
       "pfad": "firstboot.sh",
-      "sha256": "966ffebd509ec2826161e060bf2f83d29fdf8123c436267035edb7c781af083f",
-      "bytes": 15895
+      "sha256": "441617df6901e841eeb5f4b780ee15b0301334a6731d513dd597a2c7da826886",
+      "bytes": 19509
     }
   ]
 }

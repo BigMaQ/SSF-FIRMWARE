@@ -1307,6 +1307,23 @@ def eigene_ip() -> str:
             sock.close()
 
 
+def fenster_hinweis(pfad: str = "") -> tuple:
+    """Was im Einrichtungs-Fenster Vorrang hat: ``(setup, netz)``.
+
+    Beide leer heisst: normales „bitte im FDC einrichten".  Laeuft der
+    Einrichtungs-AP, ist dessen Anleitung wichtiger als der Splash; ist das Netz
+    weg, die Meldung mit Grund.  (Am 21.12. blieb der Schirm beim Kabel-raus
+    unveraendert: dieses Fenster sah den Netzzustand nie an.)
+    """
+    if pfad:
+        hinweis = setup_hinweis(pfad)
+        netz = {} if hinweis else netz_hinweis(pfad)
+    else:
+        hinweis = setup_hinweis()
+        netz = {} if hinweis else netz_hinweis()
+    return hinweis, netz
+
+
 class SetupFenster(QWidget):
     """Vollbild-Hinweis, solange das Panel im FDC nicht eingerichtet ist.
 
@@ -1337,7 +1354,18 @@ class SetupFenster(QWidget):
             maler.fillRect(self.rect(), Qt.black)
             code = panel_lang.sprache()
             self._letzte_sprache = code
-            splash_zeichnen(maler, QRectF(self.rect()), code, self.adresse)
+            hinweis, netz = fenster_hinweis()
+            if hinweis:
+                setup_zeichnen(maler, QRectF(self.rect()),
+                               str(hinweis.get("ssid") or ""),
+                               str(hinweis.get("url") or ""),
+                               str(hinweis.get("fehler") or ""))
+            elif netz:
+                netz_zeichnen(maler, QRectF(self.rect()),
+                              str(netz.get("meldung") or ""),
+                              str(netz.get("profil") or ""))
+            else:
+                splash_zeichnen(maler, QRectF(self.rect()), code, self.adresse)
             ota = ota_stand()
             os_zustand = os_stand()
             text = status_popup(ota, os_zustand)

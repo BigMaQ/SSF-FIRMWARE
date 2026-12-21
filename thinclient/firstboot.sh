@@ -154,12 +154,20 @@ fi
 # Ein Treiber, der beim Boot OHNE Firmware geladen wurde, holt sie nicht von
 # selbst nach: Modul einmal entladen und das Geraet neu anproben lassen.
 for modul in rt2800usb rtl8xxxu rtw88_core rtw89_core mt7601u mt76x0u mt76x2u \
-             brcmfmac ath9k_htc; do
+             brcmfmac ath9k_htc mwifiex_sdio mwifiex; do
     if lsmod 2>/dev/null | grep -q "^$modul "; then
         modprobe -r "$modul" 2>/dev/null && echo "  $modul neu geladen" || true
     fi
 done
 udevadm trigger --action=add --subsystem-match=usb 2>/dev/null || true
+# Wyse 3040: die Werks-WLAN-Karte (AzureWave AW-CM389MA, Marvell 88W8897) sitzt
+# im M.2-Steckplatz und spricht SDIO — sie taucht in keinem lspci/lsusb auf,
+# sondern nur hier.  Ohne Modul/Firmware bleibt sie unsichtbar, und dann heisst
+# es faelschlich "keine WLAN-Karte".
+if [ -d /sys/bus/sdio/devices ]; then
+    echo "  SDIO-Module (M.2-Steckplatz): $(ls /sys/bus/sdio/devices 2>/dev/null | tr '\n' ' ')"
+fi
+modprobe mwifiex_sdio 2>/dev/null && echo "  mwifiex_sdio geladen" || true
 if command -v nmcli >/dev/null 2>&1; then
     nmcli -f DEVICE,TYPE,STATE device status 2>/dev/null | sed 's/^/  /' || true
 fi
@@ -303,13 +311,82 @@ for DIENST in fdc-agent fdc-panel fdc-ota fdc-poweroff fdc-wlan-setup fdc-clock 
     fi
 done
 
+# --- 5e. Wyse 3040: Haenger beim Neustart/Abschalten wegnehmen --------------
+# Befund 19./20.12.: Der Client bleibt nach dem Neustart im „Halb-Aus" stehen —
+# System unten, Rechner an, Schirm schwarz, nur Netzschalter-Reset hilft.  Das
+# ist ein bekannter Fehler der Cherry-Trail-Kisten (Dell Wyse 3040 / UP Board):
+# die HSUART/DMA-Treiber (dw_dmac) haengen beim Herunter- und Hochfahren.
+# Community-Loesung: dw_dmac blacklisten und `acpi=force` in die Kernelzeile.
+# Muss VOR dem Neustart weiter unten passieren — sonst haengt die Kiste genau
+# dort, und der Betankungsdialog sieht 100 % bei einem schwarzen Schirm.
+schritt "Netzteil-Fix (Wyse 3040: kein Haenger bei Neustart/Abschalten)"
+FIX_MARKE=/etc/fdc/.wyse-power-fix
+if [ ! -e "$FIX_MARKE" ]; then
+    mkdir -p /etc/modprobe.d
+    cat > /etc/modprobe.d/fdc-wyse3040.conf <<'MODPROBE'
+# Dell Wyse 3040 / Intel Cherry Trail: dw_dmac haengt bei shutdown/reboot
+blacklist dw_dmac_core
+install dw_dmac /bin/true
+install dw_dmac_core /bin/true
+MODPROBE
+    if [ -f /etc/default/grub ]; then
+        if ! grep -q 'acpi=force' /etc/default/grub; then
+            cp /etc/default/grub /etc/default/grub.fdc-bak 2>/dev/null || true
+            if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub; then
+                sed -i 's/^\(GRUB_CMDLINE_LINUX_DEFAULT="\)\(.*\)"/\1\2 acpi=force"/' /etc/default/grub
+            else
+                echo 'GRUB_CMDLINE_LINUX_DEFAULT="quiet acpi=force"' >> /etc/default/grub
+            fi
+        fi
+    fi
+    command -v update-initramfs >/dev/null 2>&1 && update-initramfs -u || true
+    command -v update-grub >/dev/null 2>&1 && update-grub || true
+    touch "$FIX_MARKE"
+    echo "  dw_dmac blacklistet, acpi=force in der Kernelzeile"
+else
+    echo "  Netzteil-Fix war schon drin"
+fi
+
+# --- Neustart, der auch bei zickiger Firmware durchkommt --------------------
+# Zweite Sicherung: falls doch etwas haengt, nicht auf den geordneten Shutdown
+# warten.  Stufen: systemd (-ff, ohne Unit-Warten) -> Kernel-Neustart
+# (reboot -f) -> SysRq-B.  Vorher sync, damit nichts auf der Strecke bleibt.
+fdc_neustart() {
+    sync; sync; sync
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        timeout 20 systemctl reboot --force --force >/dev/null 2>&1 || true
+        sleep 5
+    fi
+    if command -v reboot >/dev/null 2>&1; then
+        reboot -f >/dev/null 2>&1 || true
+    elif [ -x /sbin/reboot ]; then
+        /sbin/reboot -f >/dev/null 2>&1 || true
+    fi
+    sleep 5
+    echo 1 > /proc/sys/kernel/sysrq 2>/dev/null || true
+    echo b > /proc/sysrq-trigger 2>/dev/null || true
+    echo "  WARNUNG: kein Neustart moeglich — Netzschalter nehmen" >&2
+    sleep 60
+}
+
 # --- 6. Neustart, falls nötig (genau einmal) -------------------------------
 schritt "Abschluss"
 # Rueckmeldung an den FCC: Betankung fertig (100 %). Die Adresse legt der
 # Installer in /etc/fdc/fcc-url ab (@SERVER@ aus dem Preseed).
 if [ -s /etc/fdc/fcc-url ]; then
     FCC_URL="$(cat /etc/fdc/fcc-url)"
-    curl -fsS --max-time 5 "$FCC_URL/progress?step=fertig" >/dev/null 2>&1 || true
+    # Mit Wiederholung: der eine Versuch ging am 20.12. still unter, danach stand
+    # der FCC dauerhaft auf 90 % obwohl die Kiste fertig war.
+    i=0
+    while [ $i -lt 5 ]; do
+        i=$((i + 1))
+        if curl -fsS --max-time 8 "$FCC_URL/progress?step=fertig" >/dev/null 2>&1; then
+            echo "  Rueckmeldung fertig an $FCC_URL abgesetzt (Versuch $i)"
+            break
+        fi
+        echo "  Rueckmeldung fertig fehlgeschlagen (Versuch $i) — nochmal"
+        sleep 3
+    done
 fi
 
 touch "$MARKER"
@@ -322,8 +399,7 @@ neuer_kernel() {
 }
 if [ -e /var/run/reboot-required ] || [ -e /run/reboot-required ] || neuer_kernel; then
     echo "Neustart nötig (Kernel: $(uname -r), installiert: $(dpkg-query -W -f '${Package}\n' 'linux-image-*-amd64' 2>/dev/null | sed -e 's/^linux-image-//' -e 's/-amd64$//' | sort -V | tail -1)) — jetzt"
-    sync
-    systemctl reboot
+    fdc_neustart
     exit 0
 fi
 echo "fertig ohne Neustart — Dienste laufen:"
