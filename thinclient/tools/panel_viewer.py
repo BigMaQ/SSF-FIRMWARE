@@ -48,6 +48,7 @@ import os
 import socket
 import math
 import subprocess
+import weakref
 import sys
 import time
 from dataclasses import dataclass, field
@@ -205,6 +206,25 @@ def _gedreht_zeichnen(maler: QPainter, ziel: QRectF, rotate: float, funktion) ->
     maler.restore()
 
 
+#: Alle offenen Panel-Fenster.  F9 muss ALLE umschalten: vorher bekam nur das
+#: Fenster mit dem Tastaturfokus die Ausrichthilfen (Befund 21.12. — bei zwei
+#: dargestellten Panels ging die Hilfe nur an einem auf, aus dem FDC heraus
+#: an beiden).
+PANEL_FENSTER: "weakref.WeakSet" = weakref.WeakSet()
+
+
+def hilfen_umschalten() -> bool:
+    """Ausrichthilfen in allen offenen Panel-Fenstern ein/aus. Rueckgabe: an?"""
+    an = not any(bool(getattr(f, "hilfen", False)) for f in list(PANEL_FENSTER))
+    for fenster in list(PANEL_FENSTER):
+        try:
+            fenster.hilfen = an
+            fenster.update()
+        except (RuntimeError, AttributeError):        # Fenster schon weg
+            continue
+    return an
+
+
 class DiagFensterMixin:
     """Selbstauskunft (Diag-Tafel) und Bildschirmschoner — für beide Fensterarten.
 
@@ -281,6 +301,7 @@ class PanelFenster(DiagFensterMixin, QWidget):
         self.rotate = float(rotate or 0.0)
         #: Ausrichthilfen (Rahmen/Ecken/Raster) — vom FDC geschaltet, lokal per F9
         self.hilfen = bool(hilfen)
+        PANEL_FENSTER.add(self)
         #: Diag-Overlay (GlassOut/Sim/FDC/Bildrate/CPU) — vom FDC geschaltet
         self.diag = diag
         self.monitor = monitor
@@ -388,8 +409,7 @@ class PanelFenster(DiagFensterMixin, QWidget):
         sichtbare Ausschnitt stimmt.
         """
         if ereignis.key() == Qt.Key_F9:
-            self.hilfen = not self.hilfen
-            self.update()
+            hilfen_umschalten()
             return
         if ereignis.key() == Qt.Key_S:
             # Einrichtungsmodus von Hand: Taste S (Tastatur dran) — der AP geht
@@ -575,6 +595,7 @@ class CanvasFenster(DiagFensterMixin, QWidget):
         self.rotate = float(rotate or 0.0)
         #: Ausrichthilfen (Rahmen/Ecken/Raster) — vom FDC geschaltet, lokal per F9
         self.hilfen = bool(hilfen)
+        PANEL_FENSTER.add(self)
         #: Leinwand als Ganzes mitdrehen (statt nur das Bild in jedem Panel).
         #: Damit lassen sich die Panel-Rechtecke im gedrehten Raster einstellen.
         self.mitdrehen = bool(mitdrehen)
@@ -644,8 +665,7 @@ class CanvasFenster(DiagFensterMixin, QWidget):
     def keyPressEvent(self, ereignis) -> None:         # noqa: N802 (Qt-Name)
         """F9 blendet die Ausrichthilfen ein/aus (siehe PanelFenster)."""
         if ereignis.key() == Qt.Key_F9:
-            self.hilfen = not self.hilfen
-            self.update()
+            hilfen_umschalten()
             return
         if ereignis.key() == Qt.Key_S:
             try:

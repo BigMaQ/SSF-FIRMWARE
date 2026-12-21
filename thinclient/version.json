@@ -1,7 +1,7 @@
 {
-  "version": "0.12.41",
+  "version": "0.12.42",
   "datum": "2026-12-21",
-  "hinweis": "WLAN-Firmware aus dem Paket uebernehmen",
+  "hinweis": "F9 schaltet alle Panels, Meldungen in Clientsprache",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "b2e0b90b90494aff3a1ddd18cc22caee0bacf0a5d835a21404bb87be55222bb9",
-      "bytes": 71850
+      "sha256": "4c7f5b6f6234a149ec7558bf273df7702ed56dd8b506b40bb8d9ffbfc16cb694",
+      "bytes": 72581
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -40,8 +40,8 @@
     },
     {
       "pfad": "tools/ota_update.py",
-      "sha256": "133f41812af8d33e03a6d81253fcd955b7224ce32bd90dd7ee3974438469ed01",
-      "bytes": 47899
+      "sha256": "74ee94fc27a88278331c0ce23a9213f6f03e5e1e8dff6cce2cc5d02bb1ecdfc2",
+      "bytes": 48323
     },
     {
       "pfad": "tools/geraet_ident.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "d2eab274c5121b5d1ecbe3a7d4e142017f7cc9ec27576b5a4e9c4f80313fb22d",
-      "bytes": 15863
+      "sha256": "4674b72acda66b45370e87978be1fe2db83440acd7765e66cc741e8c2db785e8",
+      "bytes": 16467
     },
     {
       "pfad": "tools/panel_selfcheck.py",
@@ -115,8 +115,8 @@
     },
     {
       "pfad": "firstboot.sh",
-      "sha256": "441617df6901e841eeb5f4b780ee15b0301334a6731d513dd597a2c7da826886",
-      "bytes": 19509
+      "sha256": "ef3c027e462934ddd67b4c0af3f7d16574e8f17498cacb68cadb6d3293386fd5",
+      "bytes": 20188
     }
   ]
 }

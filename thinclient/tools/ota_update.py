@@ -50,6 +50,18 @@ ETC_VERZEICHNIS = "/etc/fdc"
 BESITZER = ("ssf", "ssf")
 
 
+def meldung_text(schluessel: str, **werte: object) -> str:
+    """Meldung in der Sprache des Clients (panel_lang), deutsch als Rueckfall."""
+    try:
+        try:
+            from tools import panel_lang
+        except ImportError:
+            import panel_lang
+        return panel_lang.text(schluessel, **werte)
+    except Exception:                                    # noqa: BLE001
+        return schluessel
+
+
 def zeit_einrichten(ziel: str = STANDARD_ZIEL,
                     timesyncd_pfad: str = "/etc/systemd/timesyncd.conf") -> list[str]:
     """NTP-Zeitquelle auf dem Client einrichten (läuft als root).
@@ -600,7 +612,7 @@ def _installieren_gesperrt(manifest: dict, manifest_url: str, basis: str, ziel: 
             zustand_schreiben(state_pfad, {
                 "verfuegbar": True, "aktuell": lokale_version(ziel),
                 "version": str(manifest.get("version")),
-                "meldung": "Neustart fehlgeschlagen — zurückgerollt",
+                "meldung": meldung_text("ota_zurueckgerollt"),
                 "fehler": meldung[:250]})
             return {**ergebnis, "installiert": False, "zurueckgerollt": True,
                     "fehler": meldung[:250]}
@@ -622,7 +634,7 @@ def _installieren_gesperrt(manifest: dict, manifest_url: str, basis: str, ziel: 
                                    "verfuegbar": False,
                                    "aktuell": str(manifest["version"]),
                                    "version": str(manifest["version"]),
-                                   "meldung": f"aktualisiert auf {manifest['version']}",
+                                   "meldung": meldung_text("ota_aktualisiert", version=manifest["version"]),
                                    "units": units,
                                    "rechte": rechte,
                                    "zeit": zeit,

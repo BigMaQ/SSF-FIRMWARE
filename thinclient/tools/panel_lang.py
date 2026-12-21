@@ -59,6 +59,8 @@ def cache_datei() -> Path:
 # --------------------------------------------------------------------------- Texte
 TEXTE: dict[str, dict[str, str]] = {
     "de": {
+        "ota_aktualisiert": "aktualisiert auf {version}",
+        "ota_zurueckgerollt": "Neustart fehlgeschlagen — zurückgerollt",
         "warte_erstes_bild": "warte auf erstes Bild …",
         "kein_bild_seit": "seit {s} s kein Bild",
         "engine_frage": "Panel in der Engine vorhanden?",
@@ -107,6 +109,8 @@ TEXTE: dict[str, dict[str, str]] = {
         "diag_clock": "Uhrzeit",
     },
     "en": {
+        "ota_aktualisiert": "updated to {version}",
+        "ota_zurueckgerollt": "restart failed — rolled back",
         "warte_erstes_bild": "waiting for first frame …",
         "kein_bild_seit": "no frame for {s} s",
         "engine_frage": "Panel present in the engine?",
@@ -155,6 +159,8 @@ TEXTE: dict[str, dict[str, str]] = {
         "diag_clock": "Clock",
     },
     "fr": {
+        "ota_aktualisiert": "mis à jour vers {version}",
+        "ota_zurueckgerollt": "redémarrage échoué — retour arrière effectué",
         "warte_erstes_bild": "en attente de la première image …",
         "kein_bild_seit": "aucune image depuis {s} s",
         "engine_frage": "Panneau présent dans l'engine ?",
@@ -203,6 +209,8 @@ TEXTE: dict[str, dict[str, str]] = {
         "diag_clock": "Heure",
     },
     "th": {
+        "ota_aktualisiert": "อัปเดตเป็น {version} แล้ว",
+        "ota_zurueckgerollt": "รีสตาร์ทไม่สำเร็จ — ย้อนกลับแล้ว",
         "warte_erstes_bild": "กำลังรอภาพแรก …",
         "kein_bild_seit": "ไม่มีภาพมา {s} วินาที",
         "engine_frage": "มีแผงนี้ในเอนจินหรือไม่?",

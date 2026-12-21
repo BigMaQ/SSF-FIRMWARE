@@ -151,6 +151,20 @@ done
 if [ -d /lib/firmware ]; then
     echo "  Firmware-Dateien unter /lib/firmware: $(find /lib/firmware -type f 2>/dev/null | wc -l)"
 fi
+# Werks-WLAN (Wyse 3040: AzureWave AW-CM389MA, Marvell 88W8897, SDIO).  Die
+# Firmware reist im Kit mit, weil firmware-misc-nonfree hier nicht ankam und
+# ohne mrvl/sd8897_uapsta.bin kein mlan0 entsteht (Befund 21.12.: Karte auf dem
+# SDIO-Bus sichtbar, Modul laedt, aber "firmware load failed -2").
+if [ -d /root/fdc-iso/firmware/mrvl ]; then
+    install -d /lib/firmware/mrvl 2>/dev/null || true
+    for FW in /root/fdc-iso/firmware/mrvl/*.bin; do
+        [ -s "$FW" ] || continue
+        ZIELFW="/lib/firmware/mrvl/$(basename "$FW")"
+        if [ ! -s "$ZIELFW" ]; then
+            cp "$FW" "$ZIELFW" && echo "  Firmware nachgezogen: $(basename "$FW")"
+        fi
+    done
+fi
 # Ein Treiber, der beim Boot OHNE Firmware geladen wurde, holt sie nicht von
 # selbst nach: Modul einmal entladen und das Geraet neu anproben lassen.
 for modul in rt2800usb rtl8xxxu rtw88_core rtw89_core mt7601u mt76x0u mt76x2u \
