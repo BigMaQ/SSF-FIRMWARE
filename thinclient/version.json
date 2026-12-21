@@ -1,7 +1,7 @@
 {
-  "version": "0.12.43",
+  "version": "0.12.44",
   "datum": "2026-12-21",
-  "hinweis": "WLAN-Karte bleibt an, Autoload beim Booten",
+  "hinweis": "WLAN anbinden + Autoload",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
