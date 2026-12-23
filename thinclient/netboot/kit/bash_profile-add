@@ -1,4 +1,38 @@
 # --- FDC Panel-Client: X auf tty1 starten ---
 if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
+    # Erstinstallation laeuft noch? Dann Fortschritt auf die Konsole schreiben,
+    # statt in einer stillen startx-Schleife zu flackern. (Feldbefund 23.12.:
+    # beim Kunden sah es aus wie "Anmeldung, schwarzer Schirm, Anmeldung" —
+    # in Wahrheit fehlte noch X, waehrend firstboot Pakete holte.)
+    if [ ! -f /var/lib/fdc/.firstboot-done ]; then
+        i=0
+        while [ $i -lt 90 ] && [ ! -f /var/lib/fdc/.firstboot-done ]; do
+            clear
+            echo "FDC: Erstinstallation laeuft — Pakete und Programm werden geholt."
+            echo "     Bitte warten, die Maschine startet danach selbst neu."
+            echo
+            tail -n 12 /var/lib/fdc/firstboot.log 2>/dev/null
+            sleep 10
+            i=$((i + 1))
+        done
+    fi
+    # X muss installiert sein, sonst endet jede Sitzung sofort wieder — getty
+    # startet neu, Autologin, startx fehlt, und das wiederholt sich im
+    # Sekundentakt. Lieber einmal eine lesbare Anleitung stehen lassen.
+    if ! command -v startx >/dev/null 2>&1; then
+        clear
+        echo "FDC: X fehlt — 'startx' ist nicht installiert."
+        echo "     Die Erstinstallation ist nicht durchgelaufen (kein Netz / apt-Fehler)."
+        echo
+        echo "     Reparatur auf dieser Konsole, Anmeldung als ssf:"
+        echo "       sudo dpkg --configure -a && sudo apt-get -y -f install"
+        echo "       sudo apt-get install -y xserver-xorg xinit x11-xserver-utils \\"
+        echo "            xserver-xorg-video-fbdev unclutter-xfixes"
+        echo "       sudo systemctl restart getty@tty1"
+        echo
+        echo "     Log der Erstinstallation: tail -40 /var/lib/fdc/firstboot.log"
+        sleep 3600
+        exit 0
+    fi
     exec startx /home/ssf/.xinitrc -- -keeptty vt1 >/dev/null 2>&1
 fi

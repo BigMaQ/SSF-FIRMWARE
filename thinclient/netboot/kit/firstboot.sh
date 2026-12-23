@@ -100,12 +100,41 @@ timedatectl set-ntp true 2>/dev/null || true
 
 # --- 2. Abhängigkeiten -----------------------------------------------------
 schritt "Paketlisten und Abhängigkeiten"
-$APT update || echo "WARNUNG: apt update mit Fehlern"
-PAKETE="openssh-server sudo systemd-timesyncd curl ca-certificates gnupg git jq \
-        python3-websocket \
-        xserver-xorg xinit x11-xserver-utils xserver-xorg-video-fbdev unclutter-xfixes \
+# --- 2a. Offline-Pool ZUERST -------------------------------------------------
+# Das Kit bringt die Pakete mit, ohne die der Client nach dem Neustart gar nicht
+# erst startet: X-Server, X-Sitzung, Qt/PySide6, Bildstrom-Modul, Netz.
+# Beim Netzboot kommt ALLES andere aus dem Internet — und genau das kam beim
+# ersten Kunden nicht durch, Folge: kein xserver-xorg, startx fehlt, der Client
+# haengt in der Autologin-Schleife (Feldbefund 23.12.). Deshalb Reihenfolge:
+# erst der Pool (geht ohne Netz), dann das Netz (darf scheitern, blockiert nichts).
+POOL_TAR=/root/fdc-iso/debs.tar.gz
+POOL_DIR=/var/lib/fdc/debs
+PAKETE_PFLICHT="xserver-xorg xinit x11-xserver-utils xserver-xorg-video-fbdev unclutter-xfixes \
+        python3-websocket fonts-dejavu-core jq curl ca-certificates sudo systemd-timesyncd \
+        openssh-server iproute2 \
         python3 python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets \
-        python3-pyside6.qtnetwork network-manager wpasupplicant dnsmasq-base iproute2"
+        python3-pyside6.qtnetwork network-manager wpasupplicant dnsmasq-base"
+PAKETE="$PAKETE_PFLICHT gnupg git"
+if [ -s "$POOL_TAR" ]; then
+    rm -rf "$POOL_DIR"; mkdir -p "$POOL_DIR"
+    tar xzf "$POOL_TAR" -C "$POOL_DIR" 2>/dev/null || true
+    if [ -s "$POOL_DIR/Packages" ]; then
+        echo "  Offline-Pool: $(ls "$POOL_DIR"/*.deb 2>/dev/null | wc -l) Pakete in $POOL_DIR"
+        echo "deb [trusted=yes] file:$POOL_DIR ./" > /etc/apt/sources.list.d/fdc-pool.list
+        $APT update >/dev/null 2>&1 || echo "  WARNUNG: apt update mit Fehlern"
+        # OHNE --no-install-recommends: xserver-xorg-legacy (setuid-Wrapper
+        # fuer startx als normaler Benutzer) und libgl1-mesa-dri sind nur
+        # Recommends — mit dem Schalter fehlten genau die. Der Pool ist
+        # inklusive Recommends gebaut, also gibt es hier nichts zu holen.
+        $APT install $PAKETE_PFLICHT \
+            || echo "WARNUNG: Offline-Pool unvollstaendig (siehe oben)"
+    else
+        echo "  WARNUNG: $POOL_TAR enthaelt keinen Paketindex (Packages)"
+    fi
+else
+    echo "  WARNUNG: kein Offline-Pool im Kit — alles haengt am Netz"
+fi
+$APT update || echo "WARNUNG: apt update mit Fehlern"
 $APT install $PAKETE || echo "WARNUNG: einzelne Pakete fehlen (siehe oben)"
 # Zweiter Anlauf für den Fall, dass der Installer sein Netz nicht gefunden hat
 # (dann kam pkgsel nicht durch und SSH/Sudo fehlen). Kostet nichts, rettet aber
@@ -120,6 +149,100 @@ systemctl enable --now ssh 2>/dev/null || true
 python3 -c 'import websocket' 2>/dev/null || echo "WARNUNG: websocket-Modul fehlt — Stream bleibt schwarz"
 python3 -c 'import PySide6, PySide6.QtWidgets; print("PySide6", PySide6.__version__)' \
     || echo "WARNUNG: PySide6 nicht importierbar"
+
+# --- X muss WIRKLICH installiert sein --------------------------------------
+# Ohne xserver-xorg/xinit startet die Sitzung auf tty1 nicht: .bash_profile
+# versucht startx, das fehlt, getty startet neu, Autologin, wieder startx —
+# am Schirm sieht das aus wie "Anmeldung, schwarzer Schirm, Anmeldung".
+# (Befund 20.65 = Pakete fehlten nach abgebrochenem apt; Feldbefund 23.12. =
+# erster Kunde, woo der Netzboot-Paketlauf nicht durchkam.) Also: pruefen,
+# einmal nachlegen, und wenn es fehlt ehrlich an den FCC melden.
+if ! command -v startx >/dev/null 2>&1 || ! dpkg -s xserver-xorg-core >/dev/null 2>&1; then
+    echo "  X fehlt nach dem Paketlauf — zweiter Anlauf"
+    $APT update >/dev/null 2>&1 || true
+    $APT install xserver-xorg xinit x11-xserver-utils xserver-xorg-video-fbdev \
+        unclutter-xfixes || $APT -f install || true
+fi
+if ! command -v startx >/dev/null 2>&1; then
+    echo "  WARNUNG: X fehlt weiterhin — die Sitzung auf tty1 startet nicht"
+    echo "$(date -Is) X fehlt (startx nicht installiert)" >> /var/lib/fdc/firstboot.log 2>/dev/null || true
+    if [ -s /etc/fdc/fcc-url ]; then
+        curl -fsS --max-time 8 \
+            "$(cat /etc/fdc/fcc-url)/progress?step=x_fehlt&text=X%20fehlt%20—%20apt%20hat%20nicht%20geliefert" \
+            >/dev/null 2>&1 || true
+    fi
+else
+    echo "  X ist da: $(command -v startx)"
+    # Der Pool hat seinen Zweck erfuellt: runter von der eMMC (7,3 GB gesamt).
+    rm -rf "$POOL_DIR" /etc/apt/sources.list.d/fdc-pool.list
+fi
+
+# --- 2b. WLAN-Firmware: Dongles brauchen non-free-firmware -------------------
+# Die Installation laeuft ueber LAN (die Firmware der Realtek-NIC steckt im
+# Netzboot-Initrd). Fuer den Betrieb per WLAN brauchen die USB-Dongles ihre
+# Firmware — die liegt in non-free-firmware und wurde bisher NIRGENDS
+# installiert (im Preseed steht apt-setup/non-free auf false). Ohne sie gibt es
+# kein wlan0, und im Log steht "direct firmware load ... failed".
+schritt "WLAN-Firmware (non-free-firmware)"
+nonfree_firmware_sichern() {
+    # deb822 (Debian 12/13: /etc/apt/sources.list.d/debian.sources)
+    for f in /etc/apt/sources.list.d/*.sources; do
+        [ -f "$f" ] || continue
+        grep -q '^Components:.*non-free-firmware' "$f" && continue
+        sed -i -E 's/^(Components:.*[^[:space:]])[[:space:]]*$/\1 non-free-firmware/' "$f" || true
+    done
+    # klassische sources.list
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+        [ -f "$f" ] || continue
+        grep -q 'non-free-firmware' "$f" && continue
+        sed -i -E 's/^(deb(-src)?[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+.*)$/\1 non-free-firmware/' "$f" || true
+    done
+}
+nonfree_firmware_sichern
+$APT update || echo "WARNUNG: apt update mit Fehlern"
+for paket in firmware-linux-nonfree firmware-misc-nonfree; do
+    dpkg-query -W -f='${Status}' "$paket" 2>/dev/null | grep -q 'install ok installed' && continue
+    $APT install "$paket" || echo "  WARNUNG: $paket nicht installierbar (non-free-firmware in den Quellen?)"
+done
+if [ -d /lib/firmware ]; then
+    echo "  Firmware-Dateien unter /lib/firmware: $(find /lib/firmware -type f 2>/dev/null | wc -l)"
+fi
+# Werks-WLAN (Wyse 3040: AzureWave AW-CM389MA, Marvell 88W8897, SDIO).  Die
+# Firmware reist im Kit mit, weil firmware-misc-nonfree hier nicht ankam und
+# ohne mrvl/sd8897_uapsta.bin kein mlan0 entsteht (Befund 21.12.: Karte auf dem
+# SDIO-Bus sichtbar, Modul laedt, aber "firmware load failed -2").
+mkdir -p /etc/modules-load.d 2>/dev/null || true
+echo mwifiex_sdio > /etc/modules-load.d/fdc-wlan.conf 2>/dev/null || true
+if [ -d /root/fdc-iso/firmware/mrvl ]; then
+    install -d /lib/firmware/mrvl 2>/dev/null || true
+    for FW in /root/fdc-iso/firmware/mrvl/*.bin; do
+        [ -s "$FW" ] || continue
+        ZIELFW="/lib/firmware/mrvl/$(basename "$FW")"
+        if [ ! -s "$ZIELFW" ]; then
+            cp "$FW" "$ZIELFW" && echo "  Firmware nachgezogen: $(basename "$FW")"
+        fi
+    done
+fi
+# Ein Treiber, der beim Boot OHNE Firmware geladen wurde, holt sie nicht von
+# selbst nach: Modul einmal entladen und das Geraet neu anproben lassen.
+for modul in rt2800usb rtl8xxxu rtw88_core rtw89_core mt7601u mt76x0u mt76x2u \
+             brcmfmac ath9k_htc mwifiex_sdio mwifiex; do
+    if lsmod 2>/dev/null | grep -q "^$modul "; then
+        modprobe -r "$modul" 2>/dev/null && echo "  $modul neu geladen" || true
+    fi
+done
+udevadm trigger --action=add --subsystem-match=usb 2>/dev/null || true
+# Wyse 3040: die Werks-WLAN-Karte (AzureWave AW-CM389MA, Marvell 88W8897) sitzt
+# im M.2-Steckplatz und spricht SDIO — sie taucht in keinem lspci/lsusb auf,
+# sondern nur hier.  Ohne Modul/Firmware bleibt sie unsichtbar, und dann heisst
+# es faelschlich "keine WLAN-Karte".
+if [ -d /sys/bus/sdio/devices ]; then
+    echo "  SDIO-Module (M.2-Steckplatz): $(ls /sys/bus/sdio/devices 2>/dev/null | tr '\n' ' ')"
+fi
+modprobe mwifiex_sdio 2>/dev/null && echo "  mwifiex_sdio geladen" || true
+if command -v nmcli >/dev/null 2>&1; then
+    nmcli -f DEVICE,TYPE,STATE device status 2>/dev/null | sed 's/^/  /' || true
+fi
 
 # --- 3. Basisinstallation aus GitLab (Fallback GitHub) ---------------------
 schritt "Basisinstallation ziehen"
@@ -259,8 +382,84 @@ for DIENST in fdc-agent fdc-panel fdc-ota fdc-poweroff fdc-wlan-setup fdc-clock 
     fi
 done
 
+# --- 5e. Wyse 3040: Haenger beim Neustart/Abschalten wegnehmen --------------
+# Befund 19./20.12.: Der Client bleibt nach dem Neustart im „Halb-Aus" stehen —
+# System unten, Rechner an, Schirm schwarz, nur Netzschalter-Reset hilft.  Das
+# ist ein bekannter Fehler der Cherry-Trail-Kisten (Dell Wyse 3040 / UP Board):
+# die HSUART/DMA-Treiber (dw_dmac) haengen beim Herunter- und Hochfahren.
+# Community-Loesung: dw_dmac blacklisten und `acpi=force` in die Kernelzeile.
+# Muss VOR dem Neustart weiter unten passieren — sonst haengt die Kiste genau
+# dort, und der Betankungsdialog sieht 100 % bei einem schwarzen Schirm.
+schritt "Netzteil-Fix (Wyse 3040: kein Haenger bei Neustart/Abschalten)"
+FIX_MARKE=/etc/fdc/.wyse-power-fix
+if [ ! -e "$FIX_MARKE" ]; then
+    mkdir -p /etc/modprobe.d
+    cat > /etc/modprobe.d/fdc-wyse3040.conf <<'MODPROBE'
+# Dell Wyse 3040 / Intel Cherry Trail: dw_dmac haengt bei shutdown/reboot
+blacklist dw_dmac_core
+install dw_dmac /bin/true
+install dw_dmac_core /bin/true
+MODPROBE
+    if [ -f /etc/default/grub ]; then
+        if ! grep -q 'acpi=force' /etc/default/grub; then
+            cp /etc/default/grub /etc/default/grub.fdc-bak 2>/dev/null || true
+            if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub; then
+                sed -i 's/^\(GRUB_CMDLINE_LINUX_DEFAULT="\)\(.*\)"/\1\2 acpi=force"/' /etc/default/grub
+            else
+                echo 'GRUB_CMDLINE_LINUX_DEFAULT="quiet acpi=force"' >> /etc/default/grub
+            fi
+        fi
+    fi
+    command -v update-initramfs >/dev/null 2>&1 && update-initramfs -u || true
+    command -v update-grub >/dev/null 2>&1 && update-grub || true
+    touch "$FIX_MARKE"
+    echo "  dw_dmac blacklistet, acpi=force in der Kernelzeile"
+else
+    echo "  Netzteil-Fix war schon drin"
+fi
+
+# --- Neustart, der auch bei zickiger Firmware durchkommt --------------------
+# Zweite Sicherung: falls doch etwas haengt, nicht auf den geordneten Shutdown
+# warten.  Stufen: systemd (-ff, ohne Unit-Warten) -> Kernel-Neustart
+# (reboot -f) -> SysRq-B.  Vorher sync, damit nichts auf der Strecke bleibt.
+fdc_neustart() {
+    sync; sync; sync
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        timeout 20 systemctl reboot --force --force >/dev/null 2>&1 || true
+        sleep 5
+    fi
+    if command -v reboot >/dev/null 2>&1; then
+        reboot -f >/dev/null 2>&1 || true
+    elif [ -x /sbin/reboot ]; then
+        /sbin/reboot -f >/dev/null 2>&1 || true
+    fi
+    sleep 5
+    echo 1 > /proc/sys/kernel/sysrq 2>/dev/null || true
+    echo b > /proc/sysrq-trigger 2>/dev/null || true
+    echo "  WARNUNG: kein Neustart moeglich — Netzschalter nehmen" >&2
+    sleep 60
+}
+
 # --- 6. Neustart, falls nötig (genau einmal) -------------------------------
 schritt "Abschluss"
+# Rueckmeldung an den FCC: Betankung fertig (100 %). Die Adresse legt der
+# Installer in /etc/fdc/fcc-url ab (@SERVER@ aus dem Preseed).
+if [ -s /etc/fdc/fcc-url ]; then
+    FCC_URL="$(cat /etc/fdc/fcc-url)"
+    # Mit Wiederholung: der eine Versuch ging am 20.12. still unter, danach stand
+    # der FCC dauerhaft auf 90 % obwohl die Kiste fertig war.
+    i=0
+    while [ $i -lt 5 ]; do
+        i=$((i + 1))
+        if curl -fsS --max-time 8 "$FCC_URL/progress?step=fertig" >/dev/null 2>&1; then
+            echo "  Rueckmeldung fertig an $FCC_URL abgesetzt (Versuch $i)"
+            break
+        fi
+        echo "  Rueckmeldung fertig fehlgeschlagen (Versuch $i) — nochmal"
+        sleep 3
+    done
+fi
+
 touch "$MARKER"
 # reboot-required setzt nicht jedes Paket (beim Kernel-Upgrade fehlt sie oft) —
 # deshalb zusätzlich prüfen, ob der laufende Kernel noch der neueste ist.
@@ -271,8 +470,7 @@ neuer_kernel() {
 }
 if [ -e /var/run/reboot-required ] || [ -e /run/reboot-required ] || neuer_kernel; then
     echo "Neustart nötig (Kernel: $(uname -r), installiert: $(dpkg-query -W -f '${Package}\n' 'linux-image-*-amd64' 2>/dev/null | sed -e 's/^linux-image-//' -e 's/-amd64$//' | sort -V | tail -1)) — jetzt"
-    sync
-    systemctl reboot
+    fdc_neustart
     exit 0
 fi
 echo "fertig ohne Neustart — Dienste laufen:"
