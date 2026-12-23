@@ -1,7 +1,7 @@
 {
-  "version": "0.12.48",
+  "version": "0.12.49",
   "datum": "2026-12-24",
-  "hinweis": "Fix 0.12.47: viewer startete nicht (info_takt vor main), schwarzer Schirm",
+  "hinweis": "WLAN-Status (verbundenes Netz + SSID) statt Setup-AP",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -35,8 +35,8 @@
     },
     {
       "pfad": "tools/wlan_setup.py",
-      "sha256": "79243caf32a65946006725be8ff285682b2c98d10eb47b83f4c46cc56356d765",
-      "bytes": 45825
+      "sha256": "43cfa0476c5ac2a7ec6ae54682d71f78e4963bb28bc2c2386462bb62c1d34ca7",
+      "bytes": 46922
     },
     {
       "pfad": "tools/ota_update.py",

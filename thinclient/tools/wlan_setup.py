@@ -515,6 +515,27 @@ def verbinden(ssid: str, passwort: str, karte: Optional[str] = None) -> tuple[bo
 # ---------------------------------------------------------------------------
 # Entscheidung + Zustandsdatei
 # ---------------------------------------------------------------------------
+def aktive_ssid() -> str:
+    """SSID des WLANs, in dem der Client gerade haengt (leer = keins).
+
+    Wichtig fuer die Anzeige im FDC: ``stand()`` gab bei laufendem Setup-AP
+    „setup" zurueck, obwohl die Kiste schon im Kunden-WLAN war — und als SSID
+    stand die des Setup-APs da (Befund 24.12.).
+    """
+    try:
+        rc, aus = nmcli("-t", "-f", "ACTIVE,SSID", "device", "wifi")
+    except Exception:                                   # noqa: BLE001
+        return ""
+    if rc != 0:
+        return ""
+    for zeile in terse_felder(aus):
+        if len(zeile) >= 2 and zeile[0].strip().lower() in ("yes", "ja"):
+            ssid = zeile[1].strip()
+            if ssid and not ssid.startswith(STANDARD_SSID_PRAEFIX):
+                return ssid
+    return ""
+
+
 def entscheide(lan: bool, wlan: bool) -> str:
     """``lan`` | ``wlan`` | ``setup`` — die Reihenfolge ist der ganze Trick."""
     if lan:
@@ -820,8 +841,16 @@ def stand() -> dict:
     lan = lan_bereit()
     wlan = wlan_verbunden() if not lan else False
     karte = wlan_karte()
+    # Haengt die Kiste in einem (Kunden-)WLAN, ist DAS der Stand — auch wenn
+    # der Setup-AP noch offen ist.  Und die SSID ist dann die des Netzes, nicht
+    # die des Setup-APs.
+    ssid_aktiv = "" if lan else aktive_ssid()
+    if ssid_aktiv:
+        wlan = True
+    stand = entscheide(lan, wlan)
     daten = {"karte": karte, "lan": bool(lan), "wlan": bool(wlan),
-             "stand": entscheide(lan, wlan), "ap_laeuft": bool(ap_laeuft()),
+             "stand": stand, "ssid_aktiv": ssid_aktiv,
+             "ap_laeuft": bool(ap_laeuft()),
              "ssid": ap_ssid(), "url": f"http://{AP_IP}",
              "zustand": zustand_lesen(), "ergebnis": ergebnis_lesen()}
     if not karte:
