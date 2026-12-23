@@ -100,12 +100,41 @@ timedatectl set-ntp true 2>/dev/null || true
 
 # --- 2. Abhängigkeiten -----------------------------------------------------
 schritt "Paketlisten und Abhängigkeiten"
-$APT update || echo "WARNUNG: apt update mit Fehlern"
-PAKETE="openssh-server sudo systemd-timesyncd curl ca-certificates gnupg git jq \
-        python3-websocket \
-        xserver-xorg xinit x11-xserver-utils xserver-xorg-video-fbdev unclutter-xfixes \
+# --- 2a. Offline-Pool ZUERST -------------------------------------------------
+# Das Kit bringt die Pakete mit, ohne die der Client nach dem Neustart gar nicht
+# erst startet: X-Server, X-Sitzung, Qt/PySide6, Bildstrom-Modul, Netz.
+# Beim Netzboot kommt ALLES andere aus dem Internet — und genau das kam beim
+# ersten Kunden nicht durch, Folge: kein xserver-xorg, startx fehlt, der Client
+# haengt in der Autologin-Schleife (Feldbefund 23.12.). Deshalb Reihenfolge:
+# erst der Pool (geht ohne Netz), dann das Netz (darf scheitern, blockiert nichts).
+POOL_TAR=/root/fdc-iso/debs.tar.gz
+POOL_DIR=/var/lib/fdc/debs
+PAKETE_PFLICHT="xserver-xorg xinit x11-xserver-utils xserver-xorg-video-fbdev unclutter-xfixes \
+        python3-websocket fonts-dejavu-core jq curl ca-certificates sudo systemd-timesyncd \
+        openssh-server iproute2 \
         python3 python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets \
-        python3-pyside6.qtnetwork network-manager wpasupplicant dnsmasq-base iproute2"
+        python3-pyside6.qtnetwork network-manager wpasupplicant dnsmasq-base"
+PAKETE="$PAKETE_PFLICHT gnupg git"
+if [ -s "$POOL_TAR" ]; then
+    rm -rf "$POOL_DIR"; mkdir -p "$POOL_DIR"
+    tar xzf "$POOL_TAR" -C "$POOL_DIR" 2>/dev/null || true
+    if [ -s "$POOL_DIR/Packages" ]; then
+        echo "  Offline-Pool: $(ls "$POOL_DIR"/*.deb 2>/dev/null | wc -l) Pakete in $POOL_DIR"
+        echo "deb [trusted=yes] file:$POOL_DIR ./" > /etc/apt/sources.list.d/fdc-pool.list
+        $APT update >/dev/null 2>&1 || echo "  WARNUNG: apt update mit Fehlern"
+        # OHNE --no-install-recommends: xserver-xorg-legacy (setuid-Wrapper
+        # fuer startx als normaler Benutzer) und libgl1-mesa-dri sind nur
+        # Recommends — mit dem Schalter fehlten genau die. Der Pool ist
+        # inklusive Recommends gebaut, also gibt es hier nichts zu holen.
+        $APT install $PAKETE_PFLICHT \
+            || echo "WARNUNG: Offline-Pool unvollstaendig (siehe oben)"
+    else
+        echo "  WARNUNG: $POOL_TAR enthaelt keinen Paketindex (Packages)"
+    fi
+else
+    echo "  WARNUNG: kein Offline-Pool im Kit — alles haengt am Netz"
+fi
+$APT update || echo "WARNUNG: apt update mit Fehlern"
 $APT install $PAKETE || echo "WARNUNG: einzelne Pakete fehlen (siehe oben)"
 # Zweiter Anlauf für den Fall, dass der Installer sein Netz nicht gefunden hat
 # (dann kam pkgsel nicht durch und SSH/Sudo fehlen). Kostet nichts, rettet aber
@@ -120,6 +149,33 @@ systemctl enable --now ssh 2>/dev/null || true
 python3 -c 'import websocket' 2>/dev/null || echo "WARNUNG: websocket-Modul fehlt — Stream bleibt schwarz"
 python3 -c 'import PySide6, PySide6.QtWidgets; print("PySide6", PySide6.__version__)' \
     || echo "WARNUNG: PySide6 nicht importierbar"
+
+# --- X muss WIRKLICH installiert sein --------------------------------------
+# Ohne xserver-xorg/xinit startet die Sitzung auf tty1 nicht: .bash_profile
+# versucht startx, das fehlt, getty startet neu, Autologin, wieder startx —
+# am Schirm sieht das aus wie "Anmeldung, schwarzer Schirm, Anmeldung".
+# (Befund 20.65 = Pakete fehlten nach abgebrochenem apt; Feldbefund 23.12. =
+# erster Kunde, woo der Netzboot-Paketlauf nicht durchkam.) Also: pruefen,
+# einmal nachlegen, und wenn es fehlt ehrlich an den FCC melden.
+if ! command -v startx >/dev/null 2>&1 || ! dpkg -s xserver-xorg-core >/dev/null 2>&1; then
+    echo "  X fehlt nach dem Paketlauf — zweiter Anlauf"
+    $APT update >/dev/null 2>&1 || true
+    $APT install xserver-xorg xinit x11-xserver-utils xserver-xorg-video-fbdev \
+        unclutter-xfixes || $APT -f install || true
+fi
+if ! command -v startx >/dev/null 2>&1; then
+    echo "  WARNUNG: X fehlt weiterhin — die Sitzung auf tty1 startet nicht"
+    echo "$(date -Is) X fehlt (startx nicht installiert)" >> /var/lib/fdc/firstboot.log 2>/dev/null || true
+    if [ -s /etc/fdc/fcc-url ]; then
+        curl -fsS --max-time 8 \
+            "$(cat /etc/fdc/fcc-url)/progress?step=x_fehlt&text=X%20fehlt%20—%20apt%20hat%20nicht%20geliefert" \
+            >/dev/null 2>&1 || true
+    fi
+else
+    echo "  X ist da: $(command -v startx)"
+    # Der Pool hat seinen Zweck erfuellt: runter von der eMMC (7,3 GB gesamt).
+    rm -rf "$POOL_DIR" /etc/apt/sources.list.d/fdc-pool.list
+fi
 
 # --- 2b. WLAN-Firmware: Dongles brauchen non-free-firmware -------------------
 # Die Installation laeuft ueber LAN (die Firmware der Realtek-NIC steckt im

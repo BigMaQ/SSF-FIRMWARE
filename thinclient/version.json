@@ -1,7 +1,7 @@
 {
-  "version": "0.12.45",
+  "version": "0.12.46",
   "datum": "2026-12-23",
-  "hinweis": "Ausrichthilfen folgen dem Panel (auch ohne Bild), Schirmkante blau, Monitor-Einbau dreht die Leinwand mit",
+  "hinweis": "Erstinstallation ohne Internet: Paketpool (X, Qt, Netz) im Kit; firstboot prueft X und meldet den Befund an den FCC",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -115,8 +115,8 @@
     },
     {
       "pfad": "firstboot.sh",
-      "sha256": "dce88758fcad3af79b3b0e9092136e760838834fe9c67eff9f3e727f78e6f053",
-      "bytes": 20311
+      "sha256": "27e1fde5a82c7be20cf52e557fce21e408fc84b42bad49571781a55a36165625",
+      "bytes": 23496
     }
   ]
 }
