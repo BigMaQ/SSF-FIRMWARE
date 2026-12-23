@@ -66,7 +66,8 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 try:                                     # als Paket (Tests)
     from tools.panel_diag import (DiagMonitor, abdunkeln, ausricht_zeichnen,
                                   diag_splash_zeichnen,
-                                  diag_zeichnen, os_stand, ota_popup, ota_stand,
+                                  diag_zeichnen, kante_zeichnen, os_stand,
+                                  ota_popup, ota_stand,
                                   netz_hinweis, netz_zeichnen,
                                   setup_hinweis, setup_zeichnen, splash_zeichnen,
                                   problem_texte, status_popup,
@@ -75,7 +76,8 @@ try:                                     # als Paket (Tests)
 except ImportError:                      # als Skript gestartet
     from panel_diag import (DiagMonitor, abdunkeln, ausricht_zeichnen,
                             diag_splash_zeichnen,
-                            diag_zeichnen, os_stand, ota_popup, ota_stand,
+                            diag_zeichnen, kante_zeichnen, os_stand, ota_popup,
+                            ota_stand,
                             netz_hinweis, netz_zeichnen,
                             setup_hinweis, setup_zeichnen, splash_zeichnen,
                             problem_texte, status_popup,
@@ -531,7 +533,14 @@ class PanelFenster(DiagFensterMixin, QWidget):
         if self.hilfen:
             # Ausrichthilfen GANZ oben: sie sollen die Kante zeigen, nicht hinter
             # einer Meldung verschwinden. Beim Einmessen stört die Meldung nicht.
-            ausricht_zeichnen(maler, QRectF(self.rect()), self.panel_id)
+            # Auf das BILD-Rechteck, nicht auf den Monitor (Befund 21.12.):
+            # verkleinert man das Panel (contain/cover/zoom) oder steht ein
+            # schiefer Monitor an, müssen Rahmen, Ecken und Raster mitwandern.
+            # Die Schirmkante bekommt einen eigenen, dünnen Rahmen in Blau.
+            x, y, w, h = self.zielrechteck()
+            _gedreht_zeichnen(maler, QRectF(x, y, w, h), self.rotate,
+                              lambda fl: ausricht_zeichnen(maler, fl, self.panel_id))
+            kante_zeichnen(maler, QRectF(self.rect()))
         if not self._testbetrieb and not hinweis:
             # Update-Hinweis klein in die Ecke: es soll nicht wie eine Störung
             # des Panels aussehen, aber ohne Hinweis merkt niemand davon.
@@ -761,11 +770,6 @@ class CanvasFenster(DiagFensterMixin, QWidget):
                 _bild_gedreht_zeichnen(maler, QRectF(*teil["rect"]), teil["pixmap"],
                                        teil.get("rotate", self.rotate),
                                        teil["scale"], teil["zoom"])
-                if self.hilfen:
-                    # Rechteck des Teils im Leinwand-Raum: so sieht man beim
-                    # Einstellen sofort, ob der Ausschnitt da sitzt, wo er soll.
-                    ausricht_zeichnen(maler, QRectF(*teil["rect"]), str(panel_id),
-                                      raster=False, mitte=True)
             elif not self._testbetrieb:
                 # Meldungen drehen wie das Bild des Teils mit (bei mitdrehender
                 # Leinwand ist teil["rotate"] 0 — die Leinwand hat schon gedreht).
@@ -802,6 +806,14 @@ class CanvasFenster(DiagFensterMixin, QWidget):
             maler.setPen(QPen(QColor(28, 38, 48), 3))
             maler.setBrush(Qt.NoBrush)
             maler.drawRect(QRectF(*teil["rect"]))
+            if self.hilfen:
+                # Ausrichthilfen IMMER je Teil, auch ohne Bild (Befund 21.12.):
+                # vorher hingen sie am Bild-Zweig — stand ein Panel auf
+                # „SYSTEMS UNAVAIL" (kein Stream), war es genau das Panel, das
+                # man einmessen wollte, ohne Rahmen, Ecken und Raster.  Jetzt im
+                # Leinwand-Raum auf dem Rechteck des Teils, mit Raster.
+                ausricht_zeichnen(maler, QRectF(*teil["rect"]), str(panel_id),
+                                  raster=True, mitte=True)
         maler.restore()
         if not self._testbetrieb:
             for panel_id, teil in self.teile.items():
@@ -833,8 +845,10 @@ class CanvasFenster(DiagFensterMixin, QWidget):
         if self.hilfen:
             # Schirmkante: der Rahmen im Panel verdeckt sie, deshalb zuletzt und
             # im Bildschirmraum (der Bild-Hinweis oben sitzt wie die übrigen
-            # Popups außerhalb der Leinwand-Transformation).
-            ausricht_zeichnen(maler, QRectF(self.rect()), "", raster=False)
+            # Popups außerhalb der Leinwand-Transformation).  Hier NUR die Kante
+            # — die Ausrichthilfen je Panel stehen oben im Leinwand-Raum, sonst
+            # zeigt der große Rahmen wieder den Monitor statt des Panels.
+            kante_zeichnen(maler, QRectF(self.rect()))
         # Bildschirmschoner nur bei echtem Ausfall (kein Stream **und** kein FDC).
         # Vorher dimmte die Leinwand, sobald EIN Teil nichts lieferte — bei
         # teilweise belegten Layouts also mitten im Flug.

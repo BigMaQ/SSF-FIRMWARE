@@ -390,6 +390,27 @@ def _diag_schluessel(name: str) -> str:
             .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue"))
 
 
+def kante_zeichnen(maler: QPainter, flaeche, farbe=None) -> None:
+    """Nur die **Schirmkante** — dünner blauer Rahmen, ohne Ecken und Raster.
+
+    Eigene Farbe und eigene Funktion, damit man „Panel-Rechteck" (grün, mit
+    Eckenwinkeln) und „hier endet der Monitor" nicht verwechselt.  Vorher lagen
+    die Ausrichthilfen als dicker Rahmen über dem ganzen Monitor: verkleinert
+    man das Panel, wanderten sie nicht mit und zeigten die falsche Kante
+    (Befund 21.12.).
+    """
+    x0 = flaeche.x() if hasattr(flaeche, "x") else 0.0
+    y0 = flaeche.y() if hasattr(flaeche, "y") else 0.0
+    breite, hoehe = float(flaeche.width()), float(flaeche.height())
+    if breite <= 2 or hoehe <= 2:
+        return
+    maler.save()
+    maler.setBrush(Qt.NoBrush)
+    maler.setPen(QPen(farbe or QColor(90, 160, 255, 180), 2))
+    maler.drawRect(QRectF(x0 + 1, y0 + 1, breite - 2, hoehe - 2))
+    maler.restore()
+
+
 def ausricht_zeichnen(maler: QPainter, flaeche, panel_id: str = "",
                       raster: bool = True, mitte: bool = True) -> None:
     """Ausrichthilfen über das laufende Bild legen.

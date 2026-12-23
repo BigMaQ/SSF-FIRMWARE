@@ -1,7 +1,7 @@
 {
-  "version": "0.12.44",
-  "datum": "2026-12-21",
-  "hinweis": "WLAN anbinden + Autoload",
+  "version": "0.12.45",
+  "datum": "2026-12-23",
+  "hinweis": "Ausrichthilfen folgen dem Panel (auch ohne Bild), Schirmkante blau, Monitor-Einbau dreht die Leinwand mit",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "4c7f5b6f6234a149ec7558bf273df7702ed56dd8b506b40bb8d9ffbfc16cb694",
-      "bytes": 72581
+      "sha256": "4fee250227eec3110f6e64cacb6289f907e0773bcbf5c520339058c275c295d3",
+      "bytes": 73540
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -25,8 +25,8 @@
     },
     {
       "pfad": "tools/panel_diag.py",
-      "sha256": "d42bb5f3e3aa7ced17260c962dd33b21d7d2b492e9ae762f1d17e76cefa29a80",
-      "bytes": 39691
+      "sha256": "a1d97c95de18c2b721e418e1086c56a714020d24f826c2978ba245c7a7cba86f",
+      "bytes": 40606
     },
     {
       "pfad": "tools/panel_grab.py",
