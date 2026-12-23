@@ -109,7 +109,11 @@ schritt "Paketlisten und Abhängigkeiten"
 # erst der Pool (geht ohne Netz), dann das Netz (darf scheitern, blockiert nichts).
 POOL_TAR=/root/fdc-iso/debs.tar.gz
 POOL_DIR=/var/lib/fdc/debs
-PAKETE_PFLICHT="xserver-xorg xinit x11-xserver-utils xserver-xorg-video-fbdev unclutter-xfixes \
+# xserver-xorg-legacy (Xorg.wrap + Xwrapper.config -> startx als normaler
+# Benutzer) und libgl1-mesa-dri (glamor/modesetting) sind bei xserver-xorg nur
+# Recommends — ohne sie startet die Sitzung nicht. Deshalb stehen sie hier.
+PAKETE_PFLICHT="xserver-xorg xserver-xorg-legacy libgl1-mesa-dri \
+        xinit x11-xserver-utils xserver-xorg-video-fbdev unclutter-xfixes \
         python3-websocket fonts-dejavu-core jq curl ca-certificates sudo systemd-timesyncd \
         openssh-server iproute2 \
         python3 python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets \
