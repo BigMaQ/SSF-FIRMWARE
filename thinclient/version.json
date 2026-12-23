@@ -1,7 +1,7 @@
 {
-  "version": "0.12.47",
+  "version": "0.12.48",
   "datum": "2026-12-24",
-  "hinweis": "Info-Overlay (STRG+I / FDC-Knopf), DIAG-Logik: Beacon nur ohne Stream",
+  "hinweis": "Fix 0.12.47: viewer startete nicht (info_takt vor main), schwarzer Schirm",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "830442ef17e7bcc5059ff2322f9c635fa8f9e62df7d03571417939873875948d",
-      "bytes": 81343
+      "sha256": "9eb0f2e5960f609e9bcdbd0a3b1d14ee609c1c4ca0c9be343fb892f4bcd0c34f",
+      "bytes": 81553
     },
     {
       "pfad": "tools/panel_agent.py",

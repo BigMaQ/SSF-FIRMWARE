@@ -1500,70 +1500,9 @@ def blanking_abschalten() -> None:
             return
 
 
-def main(argv: Optional[list[str]] = None) -> int:
-    layout = layout_aus_argumenten(list(argv if argv is not None else sys.argv[1:]))
-    app = QApplication(sys.argv[:1])
-    app.setOverrideCursor(Qt.BlankCursor)
-    blanking_abschalten()
-    # Nachschlag: manche Sitzungen schalten DPMS beim Bildschirm-Event wieder ein.
-    nachschlag = QTimer()
-    nachschlag.timeout.connect(blanking_abschalten)
-    nachschlag.start(300_000)
-    steuerung = _Steuerung()
-    schirme = QApplication.screens()
-    monitor: Optional[DiagMonitor] = None
-    if any(a.diag for a in layout.panels):
-        # Ein Monitor für alle Fenster: fragt die Engine und misst die CPU
-        monitor = DiagMonitor(layout.engine_host, layout.engine_port)
-        monitor.starten()
-    # Panels mit "canvas": true gehören auf die gedrehte Leinwand, alle anderen
-    # in ein eigenes Fenster.  Beides gleichzeitig ist der Normalfall: PFD/ND als
-    # Fenster auf Schirm 0, die ECAM-Leinwand auf Schirm 1.
-    gebaut = fenster_bauen(layout, schirme, monitor, steuerung)
-    fenster = [win for _, win, _ in gebaut]
-    for auftrag, win, rect in gebaut:
-        cfg = StreamConfig(slug=auftrag.panel, panel_id=auftrag.panel,
-                           width=rect[2] or 1024, height=rect[3] or 1024,
-                           fps=float(auftrag.fps), source="glassout",
-                           engine_host=layout.engine_host,
-                           engine_port=layout.engine_port,
-                           engine_fps=auftrag.engine_fps, crop=auftrag.crop,
-                           crop_remote=True)
-        if auftrag.test:
-            win._testbetrieb = True
-            timer = steuerung.testbild_anbauen(win, auftrag.fps)
-            steuerung.timer.append(timer)
-        else:
-            steuerung.anbauen(cfg, win)
-        win.show()
-        print(f"[viewer] {auftrag.panel} -> Schirm {auftrag.screen} "
-              f"{rect[0]},{rect[1]} {rect[2]}x{rect[3]} pos={auftrag.position} "
-              f"scale={auftrag.scale} @ {auftrag.fps} fps "
-              f"von {layout.engine_host}:{layout.engine_port}", flush=True)
-    leinwaende_gebaut = _leinwand_bauen(layout, steuerung, schirme, monitor)
-    if not fenster and not leinwaende_gebaut:
-        # Nichts zu zeigen.  Zwei sehr verschiedene Fälle:
-        #  * wirklich nichts eingerichtet -> Einrichtungs-Hinweis
-        #  * Panels sind eingerichtet, aber ihr Schirm fehlt -> NICHT „bitte
-        #    einrichten" behaupten, sondern sagen, welcher Schirm fehlt.
-        eingerichtet = bool(layout.panels)
-        meldung = schirm_warnung(len(schirme)) if eingerichtet else ""
-        splash = SetupFenster(adresse=eigene_ip(), meldung=meldung)
-        if schirme:
-            splash.setGeometry(schirme[0].geometry())
-        splash.showFullScreen()
-        print("[viewer] " + ("Panel-Schirm fehlt — Hinweis aktiv"
-                             if eingerichtet else
-                             "kein Panel eingerichtet — Einrichtungs-Hinweis aktiv"),
-              flush=True)
-    # Sauber beenden, damit die Netz-Threads nicht hängen bleiben
-    app.aboutToQuit.connect(steuerung.stop)
-    return app.exec()
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-
+# Der Info-Overlay-Block steht VOR main(): panel_viewer.py wird als
+# Skript gestartet, und main() laeuft am Dateiende — Definitionen
+# dahinter sind beim Aufruf noch nicht da (NameError, schwarzer Schirm).
 # ------------------------------------------------------------------ Info-Overlay
 # Support-Overlay (STRG+I am Geraet oder Auftrag vom FDC ueber POST /info).
 # Es wird UEBER das laufende Bild gemalt — die Instrumente rendern weiter.
@@ -1729,3 +1668,68 @@ def info_takt(fenster) -> None:
     takt.timeout.connect(tick)
     takt.start(1000)
     fenster._info_takt_timer = takt
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    layout = layout_aus_argumenten(list(argv if argv is not None else sys.argv[1:]))
+    app = QApplication(sys.argv[:1])
+    app.setOverrideCursor(Qt.BlankCursor)
+    blanking_abschalten()
+    # Nachschlag: manche Sitzungen schalten DPMS beim Bildschirm-Event wieder ein.
+    nachschlag = QTimer()
+    nachschlag.timeout.connect(blanking_abschalten)
+    nachschlag.start(300_000)
+    steuerung = _Steuerung()
+    schirme = QApplication.screens()
+    monitor: Optional[DiagMonitor] = None
+    if any(a.diag for a in layout.panels):
+        # Ein Monitor für alle Fenster: fragt die Engine und misst die CPU
+        monitor = DiagMonitor(layout.engine_host, layout.engine_port)
+        monitor.starten()
+    # Panels mit "canvas": true gehören auf die gedrehte Leinwand, alle anderen
+    # in ein eigenes Fenster.  Beides gleichzeitig ist der Normalfall: PFD/ND als
+    # Fenster auf Schirm 0, die ECAM-Leinwand auf Schirm 1.
+    gebaut = fenster_bauen(layout, schirme, monitor, steuerung)
+    fenster = [win for _, win, _ in gebaut]
+    for auftrag, win, rect in gebaut:
+        cfg = StreamConfig(slug=auftrag.panel, panel_id=auftrag.panel,
+                           width=rect[2] or 1024, height=rect[3] or 1024,
+                           fps=float(auftrag.fps), source="glassout",
+                           engine_host=layout.engine_host,
+                           engine_port=layout.engine_port,
+                           engine_fps=auftrag.engine_fps, crop=auftrag.crop,
+                           crop_remote=True)
+        if auftrag.test:
+            win._testbetrieb = True
+            timer = steuerung.testbild_anbauen(win, auftrag.fps)
+            steuerung.timer.append(timer)
+        else:
+            steuerung.anbauen(cfg, win)
+        win.show()
+        print(f"[viewer] {auftrag.panel} -> Schirm {auftrag.screen} "
+              f"{rect[0]},{rect[1]} {rect[2]}x{rect[3]} pos={auftrag.position} "
+              f"scale={auftrag.scale} @ {auftrag.fps} fps "
+              f"von {layout.engine_host}:{layout.engine_port}", flush=True)
+    leinwaende_gebaut = _leinwand_bauen(layout, steuerung, schirme, monitor)
+    if not fenster and not leinwaende_gebaut:
+        # Nichts zu zeigen.  Zwei sehr verschiedene Fälle:
+        #  * wirklich nichts eingerichtet -> Einrichtungs-Hinweis
+        #  * Panels sind eingerichtet, aber ihr Schirm fehlt -> NICHT „bitte
+        #    einrichten" behaupten, sondern sagen, welcher Schirm fehlt.
+        eingerichtet = bool(layout.panels)
+        meldung = schirm_warnung(len(schirme)) if eingerichtet else ""
+        splash = SetupFenster(adresse=eigene_ip(), meldung=meldung)
+        if schirme:
+            splash.setGeometry(schirme[0].geometry())
+        splash.showFullScreen()
+        print("[viewer] " + ("Panel-Schirm fehlt — Hinweis aktiv"
+                             if eingerichtet else
+                             "kein Panel eingerichtet — Einrichtungs-Hinweis aktiv"),
+              flush=True)
+    # Sauber beenden, damit die Netz-Threads nicht hängen bleiben
+    app.aboutToQuit.connect(steuerung.stop)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
