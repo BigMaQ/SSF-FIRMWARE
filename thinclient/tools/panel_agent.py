@@ -307,6 +307,27 @@ class System:
             return {"stand": "unbekannt",
                     "fehler": f"{type(exc).__name__}: {exc}"}
 
+    def wlan_stand_leicht(self) -> dict:
+        """WLAN-Stand OHNE nmcli — fuer Antworten, die sofort kommen muessen.
+
+        ``wlan_stand()`` fragt NetworkManager ab (mehrere ``nmcli``-Aufrufe,
+        je bis 25 s Timeout).  Im ``PUT /wlan`` kam der Stand erst nach dem
+        Verbindungsversuch zurueck — im FDC sah das aus wie „Fenster friert
+        ein, irgendwann geht es wieder".  Hier wird nur gelesen, was der
+        Waechter ohnehin in die Zustandsdatei schreibt.
+        """
+        if wlan_setup is None:
+            return {"stand": "unbekannt", "hinweis": "wlan_setup fehlt auf dem Client"}
+        try:
+            zustand = wlan_setup.zustand_lesen()
+            ergebnis = wlan_setup.ergebnis_lesen()
+        except Exception as exc:                        # noqa: BLE001 - Anzeige
+            return {"stand": "unbekannt", "fehler": f"{type(exc).__name__}: {exc}"}
+        daten = dict(zustand or {})
+        daten["stand"] = str(daten.get("stand") or "unbekannt")
+        daten["ergebnis"] = ergebnis or {}
+        return daten
+
     def wlan_setup_erzwingen(self) -> tuple[bool, str]:
         """Einrichtungsmodus erzwingen (Taste S / Fernbedienung im FDC)."""
         if wlan_setup is None:
@@ -627,6 +648,32 @@ class System:
 # ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
+#: Wohin der Info-Auftrag geschrieben wird (der Viewer fragt die Datei ab) und
+#: wo die Overlay-Dauer lokal liegt (bleibt ohne FDC erhalten).
+INFO_AUFTRAG_DATEI = Path("/run/fdc/info.json")
+INFO_DAUER_DATEI = Path("/etc/fdc/info_overlay.json")
+
+
+def _info_auftrag_schreiben(dauer: float = 120.0,
+                            auftrag: Optional[Path] = None,
+                            dauer_datei: Optional[Path] = None) -> bool:
+    """Auftrag „Overlay zeigen" ablegen und die Dauer merken."""
+    ziel = Path(auftrag) if auftrag is not None else INFO_AUFTRAG_DATEI
+    dauer_zp = Path(dauer_datei) if dauer_datei is not None else INFO_DAUER_DATEI
+    try:
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_text(json.dumps({"zeit": time.time(), "dauer": float(dauer)}),
+                        encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        dauer_zp.parent.mkdir(parents=True, exist_ok=True)
+        dauer_zp.write_text(json.dumps({"dauer": float(dauer)}), encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
 def baue_handler(system: System, token: str, startzeit: float):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"FDC-PanelAgent/{VERSION}"
@@ -892,13 +939,16 @@ def baue_handler(system: System, token: str, startzeit: float):
                     ok, meldung = system.wlan_setup_erzwingen()
                     return self._antwort(200 if ok else 500,
                                          {"ok": ok, "meldung": meldung,
-                                          "wlan": system.wlan_stand()})
+                                          "wlan": system.wlan_stand_leicht()})
                 ssid = str((daten or {}).get("ssid") or "").strip()
                 passwort = str((daten or {}).get("passwort") or "")
                 ok, meldung = system.wlan_auftrag(ssid, passwort)
+                # wlan_stand_leicht: der Auftrag ist nur eine Datei, der
+                # Waechter verbindet in den naechsten Sekunden.  Ein
+                # vollstaendiger Stand (nmcli!) wuerde den Aufruf blockieren.
                 return self._antwort(200 if ok else 400,
                                      {"ok": ok, "meldung": meldung,
-                                      "wlan": system.wlan_stand()})
+                                      "wlan": system.wlan_stand_leicht()})
             if pfad == "/update":
                 ok, meldung, daten = system.ota_installieren()
                 return self._antwort(200 if ok else 500,
@@ -914,6 +964,28 @@ def baue_handler(system: System, token: str, startzeit: float):
                 ok, meldung = system.power_aktion(aktion)
                 return self._antwort(200 if ok else 400,
                                      {"ok": ok, "meldung": meldung, "aktion": aktion})
+            if pfad == "/info":
+                # Info-Overlay am Client anzeigen (Support, Vorgabe 24.12.).
+                # Die Dauer wird lokal auf dem Geraet abgelegt, damit auch der
+                # FDC-lose Betrieb weiss, wie lange STRG+I das Overlay stehen
+                # laesst.
+                if not self._auth_ok():
+                    return self._fehler(403, "Token fehlt oder falsch")
+                try:
+                    daten = self._body()
+                except (ValueError, json.JSONDecodeError):
+                    daten = {}
+                dauer = 120.0
+                if isinstance(daten, dict) and daten.get("dauer"):
+                    try:
+                        dauer = max(5.0, min(3600.0, float(daten["dauer"])))
+                    except (TypeError, ValueError):
+                        dauer = 120.0
+                geschrieben = _info_auftrag_schreiben(dauer)
+                return self._antwort(200 if geschrieben else 500,
+                                     {"ok": bool(geschrieben), "dauer": dauer,
+                                      "meldung": "Overlay angefordert" if geschrieben
+                                      else "Auftrag konnte nicht geschrieben werden"})
             if pfad == "/os":
                 # Ohne Body: Update starten.  Mit {"quittiert": true}: nur die
                 # Reboot-Frage abhaken (FDC fragt sonst bei jedem Oeffnen neu).

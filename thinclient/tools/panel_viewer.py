@@ -52,6 +52,7 @@ import weakref
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 # Import auch dann ermöglichen, wenn das Skript direkt gestartet wird
@@ -303,6 +304,8 @@ class PanelFenster(DiagFensterMixin, QWidget):
         self.rotate = float(rotate or 0.0)
         #: Ausrichthilfen (Rahmen/Ecken/Raster) — vom FDC geschaltet, lokal per F9
         self.hilfen = bool(hilfen)
+        self._diag_sichtbar = False
+        info_takt(self)
         PANEL_FENSTER.add(self)
         #: Diag-Overlay (GlassOut/Sim/FDC/Bildrate/CPU) — vom FDC geschaltet
         self.diag = diag
@@ -410,6 +413,11 @@ class PanelFenster(DiagFensterMixin, QWidget):
         Tastatur ist das der schnellste Weg, ohne FDC-Umweg zu prüfen, ob der
         sichtbare Ausschnitt stimmt.
         """
+        if ereignis.key() == Qt.Key_I and bool(ereignis.modifiers() & Qt.ControlModifier):
+            # STRG+I: Support-Overlay einblenden (Vorgabe 24.12.)
+            info_overlay_an()
+            self.update()
+            return
         if ereignis.key() == Qt.Key_F9:
             hilfen_umschalten()
             return
@@ -494,6 +502,10 @@ class PanelFenster(DiagFensterMixin, QWidget):
             # Diag-Tafel statt der knappen Meldung — ohne SSH ist das die
             # einzige Auskunft, die der Betreiber vor Ort bekommt.
             bericht = self.selbstauskunft()
+            self._diag_sichtbar = bool(
+                bericht is not None and (getattr(bericht, "fehler", False)
+                                         or bool({c for c, _ in getattr(bericht, "codes", [])}
+                                                 & {"kein_fdc", "beacon_alt"})))
             if bericht is not None and getattr(bericht, "fehler", False):
                 _gedreht_zeichnen(maler, QRectF(self.rect()), self.rotate,
                                   lambda fl: diag_splash_zeichnen(
@@ -577,6 +589,9 @@ class PanelFenster(DiagFensterMixin, QWidget):
             maler.setBrush(Qt.NoBrush)
             maler.setPen(QColor(255, 60, 60))
             maler.drawText(10, 8 + masse.height() - 2, text)
+        # Support-Overlay (STRG+I / Auftrag vom FDC) ganz oben — die
+        # Instrumente laufen darunter weiter.
+        info_zeichnen(maler, self)
 
 
 class CanvasFenster(DiagFensterMixin, QWidget):
@@ -604,6 +619,8 @@ class CanvasFenster(DiagFensterMixin, QWidget):
         self.rotate = float(rotate or 0.0)
         #: Ausrichthilfen (Rahmen/Ecken/Raster) — vom FDC geschaltet, lokal per F9
         self.hilfen = bool(hilfen)
+        self._diag_sichtbar = False
+        info_takt(self)
         PANEL_FENSTER.add(self)
         #: Leinwand als Ganzes mitdrehen (statt nur das Bild in jedem Panel).
         #: Damit lassen sich die Panel-Rechtecke im gedrehten Raster einstellen.
@@ -673,6 +690,11 @@ class CanvasFenster(DiagFensterMixin, QWidget):
 
     def keyPressEvent(self, ereignis) -> None:         # noqa: N802 (Qt-Name)
         """F9 blendet die Ausrichthilfen ein/aus (siehe PanelFenster)."""
+        if ereignis.key() == Qt.Key_I and bool(ereignis.modifiers() & Qt.ControlModifier):
+            # STRG+I: Support-Overlay einblenden (Vorgabe 24.12.)
+            info_overlay_an()
+            self.update()
+            return
         if ereignis.key() == Qt.Key_F9:
             hilfen_umschalten()
             return
@@ -791,7 +813,14 @@ class CanvasFenster(DiagFensterMixin, QWidget):
                             str(netz.get("profil") or "")))
                 else:
                     bericht = self.selbstauskunft()
-                    if bericht is not None and getattr(bericht, "fehler", False):
+                    codes = {c for c, _ in getattr(bericht, "codes", [])} if bericht is not None else set()
+                    # Kein Bild UND kein FDC-Beacon -> DIAG-Splash mit der
+                    # Beacon-Meldung.  Kein Bild, aber Beacon da (oder Stream
+                    # laeuft) -> wie gewohnt SYSTEMS UNAVAIL (Vorgabe 24.12.).
+                    kein_beacon = bool(codes & {"kein_fdc", "beacon_alt"})
+                    self._diag_sichtbar = bool(
+                        bericht is not None and (getattr(bericht, "fehler", False) or kein_beacon))
+                    if bericht is not None and (getattr(bericht, "fehler", False) or kein_beacon):
                         _gedreht_zeichnen(
                             maler, QRectF(*teil["rect"]), teil_grad,
                             lambda fl: diag_splash_zeichnen(
@@ -815,6 +844,7 @@ class CanvasFenster(DiagFensterMixin, QWidget):
                 ausricht_zeichnen(maler, QRectF(*teil["rect"]), str(panel_id),
                                   raster=True, mitte=True)
         maler.restore()
+        info_zeichnen(maler, self)
         if not self._testbetrieb:
             for panel_id, teil in self.teile.items():
                 if teil["diag"] and self.monitor is not None:
@@ -1533,3 +1563,169 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# ------------------------------------------------------------------ Info-Overlay
+# Support-Overlay (STRG+I am Geraet oder Auftrag vom FDC ueber POST /info).
+# Es wird UEBER das laufende Bild gemalt — die Instrumente rendern weiter.
+INFO_AUFTRAG_DATEI = Path("/run/fdc/info.json")
+INFO_DAUER_DATEI = Path("/etc/fdc/info_overlay.json")
+INFO_DAUER_STANDARD = 120.0
+_INFO_STAND = {"bis": 0.0, "gesehen": 0.0}
+
+
+def info_dauer() -> float:
+    """Wie lange das Overlay stehen bleibt (lokal am Geraet gemerkt)."""
+    try:
+        daten = json.loads(Path(INFO_DAUER_DATEI).read_text(encoding="utf-8"))
+        return max(5.0, min(3600.0, float(daten.get("dauer") or INFO_DAUER_STANDARD)))
+    except (OSError, ValueError, TypeError):
+        return INFO_DAUER_STANDARD
+
+
+def info_dauer_setzen(sekunden: float) -> None:
+    """Dauer lokal ablegen — auch ohne FDC gilt sie fuer STRG+I."""
+    try:
+        ziel = Path(INFO_DAUER_DATEI)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_text(json.dumps({"dauer": float(sekunden)}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def info_overlay_an(sekunden: Optional[float] = None) -> None:
+    _INFO_STAND["bis"] = time.time() + (info_dauer() if sekunden is None
+                                        else float(sekunden))
+
+
+def info_overlay_aus() -> None:
+    _INFO_STAND["bis"] = 0.0
+
+
+def info_overlay_aktiv() -> bool:
+    return time.time() < _INFO_STAND["bis"]
+
+
+def info_auftrag_pruefen() -> bool:
+    """Auftrag vom Agenten lesen — True, wenn ein NEUER kam."""
+    try:
+        daten = json.loads(Path(INFO_AUFTRAG_DATEI).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(daten, dict):
+        return False
+    try:
+        zeit = float(daten.get("zeit") or 0.0)
+        dauer = float(daten.get("dauer") or info_dauer())
+    except (TypeError, ValueError):
+        return False
+    if zeit <= _INFO_STAND["gesehen"]:
+        return False
+    _INFO_STAND["gesehen"] = zeit
+    info_overlay_an(dauer)
+    return True
+
+
+def info_zeilen(fenster) -> list[str]:
+    """Inhalt des Support-Overlays (alles, was beim Helfen zaehlt)."""
+    zeilen: list[str] = []
+
+    def rein(text: str) -> None:
+        if text:
+            zeilen.append(text)
+
+    try:
+        rein(f"Hostname: {socket.gethostname()}")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        daten = json.loads(Path("/etc/fdc/geraet.json").read_text(encoding="utf-8"))
+    except Exception:                                   # noqa: BLE001
+        daten = {}
+    rein(f"Name: {str((daten or {}).get('name') or '—')}")
+    try:
+        rein(f"IP: {panel_selfcheck.eigene_ip() or '—'}   Netz: {panel_selfcheck.netz_live() or '—'}")
+    except Exception:                                   # noqa: BLE001
+        pass
+    # Gebundene Panels + welche gerade Bild haben
+    try:
+        teile = getattr(fenster, "teile", None)
+        namen = list(teile.keys()) if isinstance(teile, dict) else [
+            str(getattr(fenster, "panel_id", "") or "")]
+        namen = [n for n in namen if n]
+        mit_bild = [n for n in namen
+                    if isinstance(teile, dict) and teile.get(n, {}).get("pixmap") is not None]
+        rein(f"Panels gebunden: {', '.join(namen) if namen else '—'}")
+        rein(f"Panels mit Bild: {len(mit_bild)}/{len(namen) if namen else 0}")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        aktiv = bool(fenster._stream_aktiv()) if hasattr(fenster, "_stream_aktiv") else None
+        rein(f"Stream: {'aktiv' if aktiv else ('gestoert' if aktiv is False else 'unbekannt')}"
+             f"   Engine: {getattr(fenster, 'engine', '') or '—'}")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        rein(f"Version: {panel_selfcheck.paket_version()}")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        bericht = fenster.selbstauskunft() if hasattr(fenster, "selbstauskunft") else None
+        if bericht is not None:
+            for schluessel, wert in getattr(bericht, "zeilen", []):
+                if schluessel in ("Connection", "Stream Active", "Build"):
+                    rein(f"{schluessel}: {wert}")
+    except Exception:                                   # noqa: BLE001
+        pass
+    rein(f"Info-Overlay bis: {time.strftime('%H:%M:%S', time.localtime(_INFO_STAND['bis']))}"
+         f" (Dauer {int(info_dauer())} s)")
+    return zeilen
+
+
+def info_zeichnen(maler, fenster) -> None:
+    """Overlay ueber das Bild malen — Instrumente laufen darunter weiter."""
+    if not info_overlay_aktiv():
+        return
+    from PySide6.QtGui import QColor, QFont
+
+    zeilen = info_zeilen(fenster)
+    breite = max(320, int(fenster.width() * 0.42))
+    hoehe = 18 + 22 * len(zeilen) + 14
+    x0 = int(fenster.width() * 0.03)
+    y0 = int(fenster.height() * 0.04)
+    maler.save()
+    maler.setOpacity(0.82)
+    maler.fillRect(x0, y0, breite, hoehe, QColor(8, 12, 18))
+    maler.setOpacity(1.0)
+    maler.setPen(QColor(90, 190, 120))
+    maler.drawRect(x0, y0, breite, hoehe)
+    schrift = QFont()
+    schrift.setPointSize(11)
+    maler.setFont(schrift)
+    maler.setPen(QColor(225, 235, 245))
+    y = y0 + 24
+    for zeile in zeilen:
+        maler.drawText(x0 + 12, y, zeile[:80])
+        y += 22
+    maler.restore()
+
+
+def info_takt(fenster) -> None:
+    """1-s-Takt: Auftrag pruefen und Anzeige nachfuehren.
+
+    Der DIAG-Splash stand bisher still (kein Bild = kein Neuzeichnen), dadurch
+    fror auch der Sekundenzaehler des Beacons ein („2263 s alt" und zaehlt
+    nicht).  Der Takt zeichnet neu, solange ein Overlay oder der DIAG-Bericht
+    zu sehen ist.
+    """
+    from PySide6.QtCore import QTimer
+
+    takt = QTimer(fenster)
+
+    def tick() -> None:
+        neu = info_auftrag_pruefen()
+        if neu or info_overlay_aktiv() or getattr(fenster, "_diag_sichtbar", False):
+            fenster.update()
+
+    takt.timeout.connect(tick)
+    takt.start(1000)
+    fenster._info_takt_timer = takt

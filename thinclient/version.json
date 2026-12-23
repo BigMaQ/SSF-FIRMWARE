@@ -1,7 +1,7 @@
 {
-  "version": "0.12.46",
-  "datum": "2026-12-23",
-  "hinweis": "Erstinstallation ohne Internet: Paketpool (X, Qt, Netz) im Kit; firstboot prueft X und meldet den Befund an den FCC",
+  "version": "0.12.47",
+  "datum": "2026-12-24",
+  "hinweis": "Info-Overlay (STRG+I / FDC-Knopf), DIAG-Logik: Beacon nur ohne Stream",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,13 +15,13 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "4fee250227eec3110f6e64cacb6289f907e0773bcbf5c520339058c275c295d3",
-      "bytes": 73540
+      "sha256": "830442ef17e7bcc5059ff2322f9c635fa8f9e62df7d03571417939873875948d",
+      "bytes": 81343
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "8ea5fca06139ec7cdbc998c303819f4c755369e25b7ffee5714661753f8ab4fd",
-      "bytes": 52166
+      "sha256": "645377dcf91aa007e2f78549121d297cf86b2fbfb42042db844d41f3ecbf7a8a",
+      "bytes": 55764
     },
     {
       "pfad": "tools/panel_diag.py",
@@ -65,8 +65,8 @@
     },
     {
       "pfad": "tools/panel_selfcheck.py",
-      "sha256": "83cea2cfe1163cbc754b9104e3c7dd0c12b332ef7a0e3c264a7a2cbb49bdd7a0",
-      "bytes": 15336
+      "sha256": "fc25e748239f9a6e36ff0ad8db0ccbd807b2c50226d5f3dedd8a20e37d84683f",
+      "bytes": 15731
     },
     {
       "pfad": "wait-for-x.sh",
@@ -115,8 +115,8 @@
     },
     {
       "pfad": "firstboot.sh",
-      "sha256": "27e1fde5a82c7be20cf52e557fce21e408fc84b42bad49571781a55a36165625",
-      "bytes": 23496
+      "sha256": "c5f2e45e26ee2c5185761596d7e66ab4298d867c2e9ec9efd345a3b93d4abf2c",
+      "bytes": 23773
     }
   ]
 }

@@ -338,7 +338,14 @@ def bericht(*, version: str = "", ip: str = "", netz: str = "keins",
         # Kein Netz: das ist der Grund, warum weder Beacon noch Update geht.
         weich.append(("kein_netz", {}))
 
-    if beacon_sekunden is None:
+    # Kommt ein Stream von GlassOut, ist der FDC egal — dann wird KEINE
+    # Beacon-Meldung gezeigt (Vorgabe 24.12.: *„Kommt ein Stream ueber Glassout
+    # - FDC egal (nicht einblenden). Kommt kein Stream, dann SYSTEMS UNAVAIL wie
+    # gewohnt. Kommt kein Stream und kein FDC-Beacon -> dann gerne diese
+    # Meldung."*).
+    if stream_aktiv:
+        b.zeile("Connection", "connected")
+    elif beacon_sekunden is None:
         b.zeile("Connection", "no_fdc")
         weich.append(("kein_fdc", {}))
     elif beacon_sekunden > BEACON_FRISCH_S:
