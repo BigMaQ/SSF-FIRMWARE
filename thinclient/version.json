@@ -1,7 +1,7 @@
 {
-  "version": "0.12.63",
+  "version": "0.12.64",
   "datum": "2026-12-24",
-  "hinweis": "Heartbeat mit Quell-IP im Overlay",
+  "hinweis": "Overlay: Power-Off-Timer",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "669338448c4bbcf4dac7b94233007a52e33262098e94d2d5327111a2fa96c4f5",
-      "bytes": 98510
+      "sha256": "3c8696be4335bbac3fa0b8e828c02ba0ec1b6c40cc0e90f5979c36c557a29182",
+      "bytes": 100823
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "f8b4ac2bc9998351422f0b66eaafbec2236eb23987878f6e48c53ed233a07d2d",
-      "bytes": 23154
+      "sha256": "b06b12c87d3d395b50d7ec7ddd42257dd07ade8b9c78dffa66e4d7c81e05bd84",
+      "bytes": 23577
     },
     {
       "pfad": "tools/panel_selfcheck.py",

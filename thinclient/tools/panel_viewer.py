@@ -1766,6 +1766,57 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
     except Exception:                                   # noqa: BLE001
         pass
 
+    # ---------------------------------------------------------- Power-Off-Timer
+    # „Triggered", sobald kein Bild und kein FDC-Kontakt mehr da ist; sonst der
+    # laufende Countdown (HH:MM ab einer Stunde, sonst MM:SS).
+    try:
+        try:
+            from tools import power_idle as _pp
+        except ImportError:
+            import power_idle as _pp                        # type: ignore
+        cfg = {}
+        zustand = {}
+        try:
+            cfg = _pp.config_lesen() or {}
+            zustand = _pp.zustand_lesen() or {}
+        except Exception:                                   # noqa: BLE001
+            pass
+        auto_an = bool(cfg.get("an", True))
+        zusatz = "" if auto_an else f"  ({_ol('ol_off', 'aus')})"
+        if True:
+            try:
+                frist = float(cfg.get("auto_off_min", 60)) * 60.0
+            except (TypeError, ValueError):
+                frist = 3600.0
+            stempel = []
+            for schluessel in ("letztes_bild", "letzter_beacon"):
+                try:
+                    if zustand.get(schluessel):
+                        stempel.append(float(zustand[schluessel]))
+                except (TypeError, ValueError):
+                    pass
+            try:
+                felder = Path("/tmp/fdc-heartbeat").read_text(encoding="utf-8").split()
+                stempel.append(float(felder[0]))            # Quasi-Beacon
+            except (OSError, ValueError, IndexError):
+                pass
+            letzte = max(stempel) if stempel else None
+            rest = frist - (time.time() - letzte) if letzte else frist
+            if rest <= 0:
+                rein("System", "ol_poweroff", "Power Off",
+                     _ol("ol_triggered", "Triggered") + zusatz,
+                     "warn" if auto_an else "neutral")
+            else:
+                sekunden = int(rest)
+                if sekunden >= 3600:
+                    text = f"{sekunden // 3600:h}:{sekunden % 3600 // 60:02d} h"
+                else:
+                    text = f"{sekunden // 60:02d}:{sekunden % 60:02d}"
+                rein("System", "ol_poweroff", "Power Off", text + zusatz,
+                     ("warn" if rest < 300 else "ok") if auto_an else "neutral")
+    except Exception:                                       # noqa: BLE001
+        pass
+
     # --------------------------------------------------------------- Sim/FDC
     try:
         teile = getattr(fenster, "teile", None)
