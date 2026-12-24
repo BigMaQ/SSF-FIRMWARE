@@ -1,7 +1,7 @@
 {
-  "version": "0.12.56",
+  "version": "0.12.57",
   "datum": "2026-12-24",
-  "hinweis": "Info-Overlay: Gruppen + Ampelfarben",
+  "hinweis": "Overlay: FDC-Adresse + Beacon, Wertspalte weiter rechts",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "13748061b7fdb0648caaa9bd6bdcaa253f62184f36fac6611745831c087c0c1c",
-      "bytes": 91183
+      "sha256": "95b92abaea9992057ae73c46d055a9c7b45f937de2ab3b28c982fd1ccc488c77",
+      "bytes": 93371
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "163a20bd852843640ae4c2f6381603a0375578a460b986e905a478971df54881",
-      "bytes": 21196
+      "sha256": "417ee987c7a1f115a8debe79a5e3ff4161b4d0f03448b56ff98a42ff927178d3",
+      "bytes": 21581
     },
     {
       "pfad": "tools/panel_selfcheck.py",

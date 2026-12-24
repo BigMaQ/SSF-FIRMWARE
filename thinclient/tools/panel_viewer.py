@@ -1757,6 +1757,51 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
              "ok" if getattr(fenster, "engine", "") else "warn")
     except Exception:                                   # noqa: BLE001
         pass
+    # Sim/FDC-Adresse (zuletzt bekannt) + Beacon-Alter
+    try:
+        try:
+            from tools import power_idle as _pi2
+        except ImportError:
+            import power_idle as _pi2                    # type: ignore
+        adresse = ""
+        for leser in ("fdc_adresse_lesen", "fdc_adressen_lesen"):
+            fn = getattr(_pi2, leser, None)
+            if fn is None:
+                continue
+            try:
+                wert = fn()
+            except Exception:                           # noqa: BLE001
+                continue
+            if isinstance(wert, (list, tuple)):
+                wert = wert[0] if wert else ""
+            adresse = str(wert or "").strip()
+            if adresse:
+                break
+        if adresse:
+            rein("Sim/FDC", "ol_fdc_ip", "Sim/FDC-Adresse (zuletzt)", adresse, "ok")
+    except Exception:                                   # noqa: BLE001
+        pass
+    alter = None
+    try:
+        fn = getattr(panel_selfcheck, "beacon_alter", None)
+        if fn is not None:
+            alter = fn()
+    except Exception:                                   # noqa: BLE001
+        alter = None
+    if alter is None:
+        try:
+            daten = json.loads(Path("/run/fdc-power.json").read_text(encoding="utf-8"))
+            letzter = daten.get("letzter_beacon")
+            if letzter:
+                alter = max(0.0, time.time() - float(letzter))
+        except Exception:                               # noqa: BLE001
+            alter = None
+    if alter is None:
+        rein("Sim/FDC", "ol_beacon", "FDC-Beacon", "—", "warn")
+    else:
+        rein("Sim/FDC", "ol_beacon", "FDC-Beacon",
+             f"{int(alter)} {_ol('ol_seconds', 's')}",
+             "ok" if alter <= 45 else ("warn" if alter <= 300 else "fehler"))
     try:
         try:
             from tools import power_idle as _pi
@@ -1843,7 +1888,7 @@ def info_zeichnen(maler, fenster) -> None:
         if gruppe not in gruppen:
             gruppen.append(gruppe)
     zeilen_anzahl = len(eintraege) + len(gruppen)      # + je eine Gruppenzeile
-    breite = max(360, int(fenster.width() * 0.46))
+    breite = max(430, int(fenster.width() * 0.52))
     hoehe = 20 + 21 * zeilen_anzahl + len(gruppen) * 5 + 10
     x0 = int(fenster.width() * 0.03)
     y0 = int(fenster.height() * 0.04)
@@ -1861,8 +1906,16 @@ def info_zeichnen(maler, fenster) -> None:
     schrift = QFont()
     schrift.setPointSize(10)
     maler.setFont(schrift)
-    werte_breite = int(maler.fontMetrics().horizontalAdvance("Netzverkehr (RX/TX): ") + 8)
-    werte_breite = min(werte_breite, breite - 130)
+    # Wertspalte: so breit wie das breiteste Label + Luft, damit lange Labels
+    # („Netzverkehr (RX/TX)") nicht in ihre Werte laufen (Befund 24.12.).
+    try:
+        masse = maler.fontMetrics()
+        breitestes = max((masse.horizontalAdvance(b) for _g, b, _w, _z in eintraege),
+                         default=200)
+        werte_breite = int(breitestes + 26)
+    except Exception:                                   # noqa: BLE001
+        werte_breite = 240
+    werte_breite = min(max(werte_breite, 190), max(200, breite - 150))
     y = y0 + 22
     letzte_gruppe = None
     for gruppe, beschriftung, wert, zustand in eintraege:
