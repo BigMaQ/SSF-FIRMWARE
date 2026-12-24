@@ -1,7 +1,7 @@
 {
-  "version": "0.12.59",
+  "version": "0.12.60",
   "datum": "2026-12-24",
-  "hinweis": "Overlay: FDC-Beacon (UDP) + FDC-Kontakt (Agent)",
+  "hinweis": "Quasi-Beacon: FDC-Kontakt zaehlt wie Beacon",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "13b2d9257fc77ac1c5e031c4e0f283c9ad0fd357fd3280be71d6909dad4f5c36",
-      "bytes": 94187
+      "sha256": "f20bd2b6b11ee9f015510a41f82caf1d5f586d208cddb4b5d1f2c05ca10f2020",
+      "bytes": 94068
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -50,8 +50,8 @@
     },
     {
       "pfad": "tools/power_idle.py",
-      "sha256": "79c914f41a93f8243e642d058dc013880f880e9fa24b4f59b9642461811a96e7",
-      "bytes": 19566
+      "sha256": "0265928c564b7c05ebe44e60983a13e450bb65078913aeda68197306bda0484e",
+      "bytes": 19968
     },
     {
       "pfad": "tools/os_update.py",
@@ -65,8 +65,8 @@
     },
     {
       "pfad": "tools/panel_selfcheck.py",
-      "sha256": "fc25e748239f9a6e36ff0ad8db0ccbd807b2c50226d5f3dedd8a20e37d84683f",
-      "bytes": 15731
+      "sha256": "45229a2badbfd761f10c11ca1de6af39284df91618c8e69a50d844ae5b96eaa2",
+      "bytes": 16998
     },
     {
       "pfad": "wait-for-x.sh",

@@ -22,6 +22,8 @@ und dann scheitert jedes TLS und damit jedes Update.
 """
 from __future__ import annotations
 
+import json
+
 import os
 import time
 from dataclasses import dataclass, field
@@ -203,36 +205,60 @@ def rechte_ok(verzeichnis: Path | str = RECHTE_VERZEICHNIS) -> tuple[bool, str]:
     return True, ""
 
 
-def beacon_alter(state_pfad: Path | str, jetzt: Optional[float] = None) -> Optional[float]:
-    """Alter des letzten FDC-Beacons in Sekunden (``None`` = nie gesehen).
+#: Herzschlag, den der Agent bei jeder Anfrage des FDC schreibt (Quasi-Beacon).
+HERZSCHLAG_DATEI = "/tmp/fdc-heartbeat"
 
-    Quelle ist ``/run/fdc-power.json``: ``power_idle`` schreibt dort bei jedem
-    Durchlauf den Zeitstempel des zuletzt gehörten Beacons.
+
+def quasi_beacon_alter(jetzt: Optional[float] = None,
+                       datei: Optional[Path | str] = None) -> Optional[float]:
+    """Alter des letzten FDC-Kontakts ueber den Agenten (Sekunden, None = nie)."""
+    ziel = Path(datei) if datei is not None else Path(HERZSCHLAG_DATEI)
+    try:
+        roh = ziel.read_text(encoding="utf-8").strip()
+        letzter = float(roh.split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    return max(0.0, float(jetzt if jetzt is not None else __import__("time").time()) - letzter)
+
+
+def beacon_alter(state_pfad: Path | str, jetzt: Optional[float] = None) -> Optional[float]:
+    """Alter des letzten FDC-Kontakts in Sekunden (``None`` = nie gesehen).
+
+    Quelle 1: ``/run/fdc-power.json`` — ``power_idle`` schreibt dort bei jedem
+    Durchlauf den Zeitstempel des zuletzt gehoerten UDP-Beacons.
+    Quelle 2 (Quasi-Beacon): ``/tmp/fdc-heartbeat`` — der Agent schreibt bei
+    JEDER Anfrage des FDC einen Herzschlag.  Der UDP-Beacon ist ein Broadcast
+    und kommt zwischen VLANs nie an („Beacon 7450 s alt, obwohl der FDC offen
+    ist"); der Herzschlag schon, deshalb zaehlt er wie ein Beacon (Vorgabe
+    24.12.).  Es gilt der juengere von beiden.
     """
+    wert: Optional[float] = None
     try:
         roh = Path(state_pfad).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return None
-    if not roh.strip():
-        return None
-    wert: Optional[float] = None
-    try:
-        import json
-
-        daten = json.loads(roh)
-        if isinstance(daten, dict):
-            kandidat = daten.get("letzter_beacon")
-            if isinstance(kandidat, (int, float)):
-                wert = float(kandidat)
-    except ValueError:
-        wert = None
-    if wert is None:
+        roh = ""
+    if roh.strip():
         try:
-            wert = float(roh.strip())
+            daten = json.loads(roh)
+            if isinstance(daten, dict):
+                kandidat = daten.get("letzter_beacon")
+                if isinstance(kandidat, (int, float)):
+                    wert = float(kandidat)
         except ValueError:
-            return None
-    return max(0.0, (jetzt if jetzt is not None else time.time()) - wert)
-
+            wert = None
+        if wert is None:
+            try:
+                wert = float(roh.strip())
+            except ValueError:
+                wert = None
+    stempel = float(jetzt) if jetzt is not None else time.time()
+    alter = None if wert is None else max(0.0, stempel - wert)
+    quasi = quasi_beacon_alter(jetzt)
+    if alter is None:
+        return quasi
+    if quasi is None:
+        return alter
+    return min(alter, quasi)
 
 def eigene_ip() -> str:
     """LAN-Adresse ohne Paketversand (Routing-Probe)."""

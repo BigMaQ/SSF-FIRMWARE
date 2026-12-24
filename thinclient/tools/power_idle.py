@@ -424,7 +424,16 @@ def einmal(lauscher: Optional[BeaconLauscher], cfg: dict,
     """Eine Runde: Aktivitaet lesen, entscheiden, Zustand melden, ggf. aus."""
     jetzt = time.time() if jetzt is None else jetzt
     alter = zustand_lesen()
-    ergebnis = tick(jetzt, letztes_bild(), getattr(lauscher, "letzter", None), cfg,
+    # Quasi-Beacon: der Agent-Herzschlag zaehlt wie ein Beacon (UDP-Broadcast
+    # kommt zwischen VLANs nie an, der FDC ist aber offen).
+    beacon_ts = getattr(lauscher, "letzter", None)
+    try:
+        quasi = float(Path(HERZSCHLAG_DATEI).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        quasi = None
+    if quasi is not None:
+        beacon_ts = max(beacon_ts, quasi) if beacon_ts else quasi
+    ergebnis = tick(jetzt, letztes_bild(), beacon_ts, cfg,
                     ruhe_seit=alter.get("ruhe_seit"))
     # Sprache aus dem Beacon merken („…;LANG:de;") — das Panel läuft damit auch
     # dann in der richtigen Sprache, wenn das FDC beim nächsten Start fehlt.

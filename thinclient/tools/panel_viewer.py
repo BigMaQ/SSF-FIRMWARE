@@ -1781,21 +1781,16 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
             rein("Sim/FDC", "ol_fdc_ip", "Sim/FDC-Adresse (zuletzt)", adresse, "ok")
     except Exception:                                   # noqa: BLE001
         pass
+    # Reiner UDP-Beacon (nicht der Quasi-Beacon aus panel_selfcheck — den zeigt
+    # die Zeile „FDC-Kontakt (Agent)" direkt darunter).
     alter = None
     try:
-        fn = getattr(panel_selfcheck, "beacon_alter", None)
-        if fn is not None:
-            alter = fn()
+        daten = json.loads(Path("/run/fdc-power.json").read_text(encoding="utf-8"))
+        letzter = daten.get("letzter_beacon")
+        if letzter:
+            alter = max(0.0, time.time() - float(letzter))
     except Exception:                                   # noqa: BLE001
         alter = None
-    if alter is None:
-        try:
-            daten = json.loads(Path("/run/fdc-power.json").read_text(encoding="utf-8"))
-            letzter = daten.get("letzter_beacon")
-            if letzter:
-                alter = max(0.0, time.time() - float(letzter))
-        except Exception:                               # noqa: BLE001
-            alter = None
     if alter is None:
         rein("Sim/FDC", "ol_beacon", "FDC-Beacon (UDP)", "—", "warn")
     else:
