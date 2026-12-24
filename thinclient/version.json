@@ -1,7 +1,7 @@
 {
-  "version": "0.12.66",
+  "version": "0.12.67",
   "datum": "2026-12-24",
-  "hinweis": "Overlay: Auto Power-Off",
+  "hinweis": "Diagnose Netzschalter (/powertaste)",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "ffda3556f41bf4b4406422b02e929973a72fc9a87c3695fdafe529fda9a6fb4d",
-      "bytes": 58102
+      "sha256": "6eabf8b3fbe37db55a3c3cfe1596537066dd6824706322517f2d741e80c86dda",
+      "bytes": 60712
     },
     {
       "pfad": "tools/panel_diag.py",

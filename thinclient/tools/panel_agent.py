@@ -738,6 +738,55 @@ def _update_laeuft() -> bool:
     return False
 
 
+def _befehl(zeile: list[str], praefix: Optional[list[str]] = None) -> str:
+    try:
+        lauf = (list(praefix) if praefix else []) + zeile
+        fertig = subprocess.run(lauf, capture_output=True, text=True, timeout=8)
+        return (fertig.stdout or fertig.stderr or "").strip()
+    except Exception as fehler:                         # noqa: BLE001
+        return f"{type(fehler).__name__}: {fehler}"
+
+
+def _powertaste_zustand(praefix: Optional[list[str]] = None) -> dict:
+    """Was ist beim Netzschalter eingestellt — und kommt das Ereignis an?"""
+    logind = {}
+    for pfad in ("/etc/systemd/logind.conf",):
+        try:
+            with open(pfad, encoding="utf-8") as datei:
+                for zeile in datei:
+                    if "PowerKey" in zeile:
+                        logind[pfad] = logind.get(pfad, "") + zeile.strip() + " | "
+        except OSError:
+            pass
+    try:
+        eintraege = sorted(Path("/etc/systemd/logind.conf.d").glob("*.conf"))
+        for eintrag in eintraege:
+            with open(eintrag, encoding="utf-8") as datei:
+                for zeile in datei:
+                    if "PowerKey" in zeile:
+                        logind[str(eintrag)] = logind.get(str(eintrag), "") + zeile.strip() + " | "
+    except OSError:
+        pass
+    return {
+        "logind": logind,
+        "logind_effective": _befehl(["systemctl", "show", "systemd-logind",
+                                     "-p", "HandlePowerKey", "--value"], praefix),
+        "eingabe_power": _befehl(["sh", "-c",
+                                  "ls /dev/input/by-path/ 2>/dev/null; "
+                                  "grep -il power /sys/class/input/*/name 2>/dev/null | head -5; "
+                                  "for f in /sys/class/input/event*/device/name; do "
+                                  "  n=$(cat $f 2>/dev/null); case \"$n\" in *ower*) echo \"$f = $n\";; esac; done"],
+                                 praefix),
+        "acpid": _befehl(["sh", "-c",
+                          "command -v acpid; ls /etc/acpi/events 2>/dev/null; "
+                          "systemctl is-active acpid 2>/dev/null"], praefix),
+        "journal": _befehl(["sh", "-c",
+                            "journalctl -b --no-pager -n 40 2>/dev/null | "
+                            "grep -iE 'power|button|shutdown|logind' | tail -12"], praefix),
+        "letzter_start": _befehl(["uptime"], praefix),
+    }
+
+
 def baue_handler(system: System, token: str, startzeit: float):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"FDC-PanelAgent/{VERSION}"
@@ -1029,6 +1078,9 @@ def baue_handler(system: System, token: str, startzeit: float):
                 ok, meldung = system.power_aktion(aktion)
                 return self._antwort(200 if ok else 400,
                                      {"ok": ok, "meldung": meldung, "aktion": aktion})
+            if pfad == "/powertaste":
+                # Diagnose: was passiert beim Druck auf den Netzschalter?
+                return self._antwort(200, _powertaste_zustand(self._praefix))
             if pfad == "/info":
                 # Info-Overlay am Client anzeigen (Support, Vorgabe 24.12.).
                 # Die Dauer wird lokal auf dem Geraet abgelegt, damit auch der
