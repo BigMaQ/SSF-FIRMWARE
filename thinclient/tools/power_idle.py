@@ -309,6 +309,24 @@ def _hat_uplink() -> bool:
     return bool(lauf.stdout.strip())
 
 
+def _setup_ap_laeuft() -> Optional[bool]:
+    """Laeuft der Einrichtungs-AP gerade?  ``None`` = nicht zu klaeren."""
+    modul = None
+    try:                                    # als Paket (Tests, FDC-Tools)
+        from tools import wlan_setup as modul
+    except ImportError:
+        try:
+            import wlan_setup as modul                           # type: ignore
+        except ImportError:
+            modul = None
+    if modul is None:
+        return None
+    try:
+        return bool(modul.ap_laeuft())
+    except Exception:                       # nmcli fehlt, Rechte, ...
+        return None
+
+
 def abschalt_sperre(state_pfad: str = WLAN_STATE,
                     uplink: Optional[Callable[[], bool]] = None) -> Optional[str]:
     """Grund, warum der Client jetzt NICHT abschalten darf (``None`` = darf).
@@ -325,10 +343,18 @@ def abschalt_sperre(state_pfad: str = WLAN_STATE,
     """
     try:
         daten = json.loads(Path(state_pfad).read_text(encoding="utf-8"))
-        if str(daten.get("stand", "")).strip().lower() == "setup":
-            return "einrichtung"
+        gemeldet = str(daten.get("stand", "")).strip().lower()
     except (OSError, ValueError):
-        pass
+        gemeldet = ""
+    if gemeldet == "setup":
+        # Die Datei kann veraltet sein: der Einrichtungs-AP war einmal offen und
+        # „setup" blieb stehen, obwohl die Box laengst im Kunden-WLAN haengt
+        # (Befund 24.12.: „Flag fuer Einrichtung laeuft noch, verhindert
+        # shutdown").  Deshalb live nachfragen — nur wenn der AP WIRKLICH
+        # laeuft (oder die Frage nicht zu beantworten ist) wird gewartet.
+        live = _setup_ap_laeuft()
+        if live is not False:
+            return "einrichtung"
     pruefer = uplink or _hat_uplink
     try:
         if not pruefer():

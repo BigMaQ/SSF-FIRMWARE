@@ -1,7 +1,7 @@
 {
-  "version": "0.12.53",
+  "version": "0.12.54",
   "datum": "2026-12-24",
-  "hinweis": "Viewer folgt der FDC-Sprache (geraet.lang)",
+  "hinweis": "Abschaltsperre Einrichtung: Setup-AP live pruefen",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -50,8 +50,8 @@
     },
     {
       "pfad": "tools/power_idle.py",
-      "sha256": "89085db05294b7c1ed1b92d51c6e47892f49406a58af9bed39f6877706dff727",
-      "bytes": 18476
+      "sha256": "79c914f41a93f8243e642d058dc013880f880e9fa24b4f59b9642461811a96e7",
+      "bytes": 19566
     },
     {
       "pfad": "tools/os_update.py",
