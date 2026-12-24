@@ -1,0 +1,15 @@
+[Unit]
+Description=FDC-Anzeige-Client: Netzschalter auswerten (Abschied/Meldung)
+# logind soll den Knopf nicht selbst auswerten — das macht dieses Skript
+# (Abschiedsbildschirm, Ruecksicht auf laufende Einrichtung/Updates).
+After=systemd-logind.service fdc-agent.service
+Wants=systemd-logind.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/fdc/tools/powertaste.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

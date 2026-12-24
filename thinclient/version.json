@@ -1,7 +1,7 @@
 {
-  "version": "0.12.79",
+  "version": "0.12.80",
   "datum": "2026-12-24",
-  "hinweis": "Neue Dienste starten sofort nach dem Update",
+  "hinweis": "Powertaste-Dienst + Unit jetzt im Paket, Abschied auch beim FDC-Shutdown",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "9d3f777475b2c3d3b9c5373b878e10b5da00bc111ce13aba589b97e96f9e0b5c",
-      "bytes": 64617
+      "sha256": "8a0ed87bdafc92ec159da8c32d54ad24c4aa31131b5766bcf4ae0eb1da0f9b55",
+      "bytes": 64898
     },
     {
       "pfad": "tools/panel_diag.py",
@@ -102,6 +102,16 @@
       "pfad": "units/fdc-ident.service",
       "sha256": "7dcb10c19ccb49e1e965bbd2b40433365f2f916eb6018be357018e6b1ce67cf3",
       "bytes": 759
+    },
+    {
+      "pfad": "tools/powertaste.py",
+      "sha256": "0dc1671b8b8cb4fb71457c2124f258f7c76a6ceb532099d84215fb43b6553c06",
+      "bytes": 6758
+    },
+    {
+      "pfad": "units/fdc-powertaste.service",
+      "sha256": "528e37aa98822e3d260a6460508a2dafda8eb1627d00feaadf4bd45e7df0fa75",
+      "bytes": 447
     },
     {
       "pfad": "units/fdc-rechte.service",

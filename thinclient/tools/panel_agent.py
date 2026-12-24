@@ -558,6 +558,11 @@ class System:
         # Reihenfolge: erst das blanke Kommando (sudoers-Regeln nennen oft genau
         # „systemctl poweroff" und passen nicht mehr, sobald ein Schalter
         # dranhaengt), dann mit --no-block.
+        # Erst den Abschiedsbildschirm ankuendigen (der Viewer zeigt ihn im
+        # Vollbild) und ABSCHIED_SEK stehen lassen — auch auf dem direkten Weg.
+        # Befund 25.12.: die Ankuendigung stand nur im Rueckfall-Zweig, deshalb
+        # kam beim FDC-Shutdown kein Bild.
+        self.abschied_ankuendigen(befehl, grund)
         rc, aus = 1, ""
         for schalter in ([], ["--no-block"]):
             zeile = self._praefix + ["/usr/bin/systemctl"] + schalter + [befehl]
@@ -568,7 +573,6 @@ class System:
                 rc, aus = 1, f"{type(exc).__name__}: {exc}"
             if rc == 0:
                 return True, f"{befehl} ausgeloest" + (" (--no-block)" if schalter else "")
-        self.abschied_ankuendigen(befehl, grund)
         ersatz = self._praefix + ["/usr/bin/systemd-run",
                                   f"--unit=fdc-{befehl}", "--collect",
                                   "--on-active=1", "/usr/bin/systemctl", befehl]
