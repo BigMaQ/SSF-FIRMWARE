@@ -1,7 +1,7 @@
 {
-  "version": "0.12.71",
+  "version": "0.12.72",
   "datum": "2026-12-24",
-  "hinweis": "Powertaste: effektiver HandlePowerKey",
+  "hinweis": "Verwaister firstboot-Marker blockiert kein Herunterfahren mehr",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "68a98a4a2a14a7a59c40cdcb197b8cc54a4dfaf308157dd18bc6de3c3737e1d2",
-      "bytes": 61150
+      "sha256": "4fd23c9f7b00fdc287deb0095c1b5b3ffd2f76669c6527937059517b45da9e93",
+      "bytes": 62087
     },
     {
       "pfad": "tools/panel_diag.py",

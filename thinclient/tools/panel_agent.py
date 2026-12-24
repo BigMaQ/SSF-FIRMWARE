@@ -531,7 +531,7 @@ class System:
         # Waehrend der ersten Einrichtung laeuft apt. Ein Neustart mitten darin
         # hinterlaesst ein halb konfiguriertes dpkg (X-Server fehlt, Viewer
         # startet nie) — deshalb hier hart verweigern statt spaeter reparieren.
-        if Path(FIRSTBOOT_MARKER).exists():
+        if Path(FIRSTBOOT_MARKER).exists() and _firstboot_laeuft():
             return False, _meldung(
                 "power_einrichtung_laeuft",
                 "Einrichtung laeuft — Neustart gesperrt, bitte warten "
@@ -717,6 +717,30 @@ def _meldung(schluessel: str, ersatz: str) -> str:
         return panel_lang.text(schluessel, code) or ersatz
     except Exception:                                   # noqa: BLE001
         return ersatz
+
+
+def _firstboot_laeuft() -> bool:
+    """Laeuft die erste Einrichtung noch — oder ist der Marker verwaist?
+
+    Befund 24.12.: `/var/lib/fdc/.firstboot-laeuft` blieb nach der Installation
+    liegen.  Damit verweigerte der Agent JEDES Herunterfahren („Setup in
+    progress"), und weil er als ssf den Marker nicht loeschen darf, kam niemand
+    mehr heraus.  Es zaehlt jetzt der laufende Prozess, nicht die Datei.
+    """
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as datei:
+                    befehl = datei.read().decode("utf-8", "replace")
+            except OSError:
+                continue
+            if "firstboot" in befehl.lower():
+                return True
+    except OSError:
+        return True                      # im Zweifel: warten
+    return False
 
 
 def _update_laeuft() -> bool:
