@@ -525,8 +525,14 @@ class System:
         # hinterlaesst ein halb konfiguriertes dpkg (X-Server fehlt, Viewer
         # startet nie) — deshalb hier hart verweigern statt spaeter reparieren.
         if Path(FIRSTBOOT_MARKER).exists():
-            return False, ("Einrichtung laeuft noch — Neustart gesperrt, "
-                           "bitte warten (Log: /var/lib/fdc/firstboot.log)")
+            return False, _meldung(
+                "power_einrichtung_laeuft",
+                "Einrichtung laeuft — Neustart gesperrt, bitte warten "
+                "(Log: /var/lib/fdc/firstboot.log)")
+        if _update_laeuft():
+            return False, _meldung(
+                "power_update_laeuft",
+                "Update laeuft — Neustart gesperrt, bitte warten")
         zeile = self._praefix + ["/usr/bin/systemctl", befehl]
         try:
             subprocess.Popen(zeile, stdout=subprocess.DEVNULL,
@@ -689,6 +695,40 @@ def _info_auftrag_schreiben(dauer: float = 120.0,
     except OSError:
         pass
     return True
+
+
+def _meldung(schluessel: str, ersatz: str) -> str:
+    """Meldung in der Sprache des Clients (panel_lang), sonst deutsch."""
+    try:
+        daten = json.loads(Path("/etc/fdc/geraet.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        daten = {}
+    if not isinstance(daten, dict):
+        daten = {}
+    try:
+        code = panel_lang.sprache(daten)
+        return panel_lang.text(schluessel, code) or ersatz
+    except Exception:                                   # noqa: BLE001
+        return ersatz
+
+
+def _update_laeuft() -> bool:
+    """Laeuft gerade ein OS-Update (apt/dpkg/unattended-upgrades)?"""
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return False
+    for pid in pids:
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/comm", encoding="utf-8") as datei:
+                name = datei.read().strip()
+        except OSError:
+            continue
+        if name in ("apt", "apt-get", "dpkg", "unattended-upgr"):
+            return True
+    return False
 
 
 def baue_handler(system: System, token: str, startzeit: float):

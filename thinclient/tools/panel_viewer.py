@@ -1735,6 +1735,46 @@ def info_zeilen(fenster) -> list[str]:
                  + (f"  ->  {kb_bild * fps_wert:.0f} kB/s" if fps_wert else ""))
     except Exception:                                   # noqa: BLE001
         pass
+    try:
+        rein(f"{_ol('ol_lang', 'Sprache')}: {_sprache_client()}")
+    except Exception:                                   # noqa: BLE001
+        pass
+    # Abschaltsperre (Einrichtung / Update / kein Netz) — der Grund steht im
+    # Zustand des Auto-Power-off.
+    try:
+        try:
+            from tools import power_idle as _pi
+        except ImportError:
+            import power_idle as _pi                    # type: ignore
+        grund = (getattr(_pi, "zustand_lesen", lambda: {})() or {}).get("gesperrt")
+        if grund:
+            rein(f"{_ol('ol_gesperrt', 'Abschalten gesperrt')}: {grund}")
+        else:
+            rein(f"{_ol('ol_gesperrt', 'Abschalten gesperrt')}: —")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as datei:
+            werte = {}
+            for zeile in datei:
+                schluessel, _, rest = zeile.partition(":")
+                felder = rest.split()
+                if felder:
+                    werte[schluessel.strip()] = int(felder[0])
+        gesamt = werte.get("MemTotal", 0) / 1024.0
+        frei = werte.get("MemAvailable", werte.get("MemFree", 0)) / 1024.0
+        if gesamt:
+            rein(f"{_ol('ol_ram', 'Speicher')}: {gesamt - frei:.0f} / {gesamt:.0f} MB")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        import shutil
+        belegung = shutil.disk_usage("/")
+        rein(f"{_ol('ol_disk', 'SSD belegt')}: "
+             f"{belegung.used / 2 ** 30:.1f} / {belegung.total / 2 ** 30:.1f} GB"
+             f" ({100.0 * belegung.used / max(1, belegung.total):.0f} %)")
+    except Exception:                                   # noqa: BLE001
+        pass
     rein(f"{_ol('ol_until', 'Overlay bis')}: "
          f"{time.strftime('%H:%M:%S', time.localtime(_INFO_STAND['bis']))}"
          f" ({_ol('ol_duration', 'Dauer')} {int(info_dauer())} {_ol('ol_seconds', 's')})")

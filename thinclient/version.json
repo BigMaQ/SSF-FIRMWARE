@@ -1,7 +1,7 @@
 {
-  "version": "0.12.54",
+  "version": "0.12.55",
   "datum": "2026-12-24",
-  "hinweis": "Abschaltsperre Einrichtung: Setup-AP live pruefen",
+  "hinweis": "Power-Meldungen i18n, Overlay: Sprache/Sperre/RAM/SSD",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,13 +15,13 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "395829b359ec796965ef8af298f8443b0d9fe82112f6517213d95263dd44590e",
-      "bytes": 86767
+      "sha256": "da1d80d6e1e625f3032405e8210a635a9c6961cee02f62745698658bfe2fab83",
+      "bytes": 88546
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "4b6becb25c10014e56d69f3d3856ae313825b169844bcc993351fd19d8a73922",
-      "bytes": 56366
+      "sha256": "fec37a18ccc85ee0bd714fa5a2db375a0c3f3bca225de8b9718ba73210c9bb3a",
+      "bytes": 57662
     },
     {
       "pfad": "tools/panel_diag.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "ce4e9d4468198a802e8cf5bdb71d4e1dc8f49c8d25170b59e3b792c032c34b56",
-      "bytes": 19547
+      "sha256": "163a20bd852843640ae4c2f6381603a0375578a460b986e905a478971df54881",
+      "bytes": 21196
     },
     {
       "pfad": "tools/panel_selfcheck.py",
