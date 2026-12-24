@@ -771,12 +771,12 @@ def _powertaste_zustand(praefix: Optional[list[str]] = None) -> dict:
         "logind": logind,
         "logind_effective": _befehl(["systemctl", "show", "systemd-logind",
                                      "-p", "HandlePowerKey", "--value"], praefix),
+        # Eingabegeraete brauchen KEIN sudo (Welt-lesbar) — der Praefix
+        # scheiterte hier, deshalb kam nur „sudo: a password is required".
         "eingabe_power": _befehl(["sh", "-c",
                                   "ls /dev/input/by-path/ 2>/dev/null; "
-                                  "grep -il power /sys/class/input/*/name 2>/dev/null | head -5; "
-                                  "for f in /sys/class/input/event*/device/name; do "
-                                  "  n=$(cat $f 2>/dev/null); case \"$n\" in *ower*) echo \"$f = $n\";; esac; done"],
-                                 praefix),
+                                  "grep -A3 -i 'power button' /proc/bus/input/devices 2>/dev/null | head -20"],
+                                 None),
         "acpid": _befehl(["sh", "-c",
                           "command -v acpid; ls /etc/acpi/events 2>/dev/null; "
                           "systemctl is-active acpid 2>/dev/null"], praefix),

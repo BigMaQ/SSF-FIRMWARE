@@ -1,7 +1,7 @@
 {
-  "version": "0.12.68",
+  "version": "0.12.69",
   "datum": "2026-12-24",
-  "hinweis": "Fix /powertaste",
+  "hinweis": "Powertaste-Diagnose ohne sudo",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "28ee28f9ab42a10bf3ad025b8208d083beb44a9f56faf3feb5d5c06e08487d69",
-      "bytes": 60753
+      "sha256": "acd1b7b3309d79c8169f8e51cebc80d55f7e74a00437944773fbdb48083b3366",
+      "bytes": 60710
     },
     {
       "pfad": "tools/panel_diag.py",
