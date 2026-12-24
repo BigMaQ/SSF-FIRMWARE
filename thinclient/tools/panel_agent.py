@@ -543,15 +543,19 @@ class System:
         # Erst direkt (--no-block, damit die Antwort nicht am Herunterfahren
         # haengt).  Klappt das nicht (sudo-Recht fuer systemctl poweroff fehlt),
         # geht der Weg ueber systemd-run — das darf der Agent (OTA nutzt es auch).
-        zeile = self._praefix + ["/usr/bin/systemctl", "--no-block", befehl]
-        rc, aus = "", 1
-        try:
-            fertig = subprocess.run(zeile, capture_output=True, text=True, timeout=15)
-            rc, aus = fertig.returncode, (fertig.stderr or fertig.stdout or "").strip()
-        except Exception as exc:                        # noqa: BLE001
-            aus = f"{type(exc).__name__}: {exc}"
-        if rc == 0:
-            return True, f"{befehl} ausgeloest"
+        # Reihenfolge: erst das blanke Kommando (sudoers-Regeln nennen oft genau
+        # „systemctl poweroff" und passen nicht mehr, sobald ein Schalter
+        # dranhaengt), dann mit --no-block.
+        rc, aus = 1, ""
+        for schalter in ([], ["--no-block"]):
+            zeile = self._praefix + ["/usr/bin/systemctl"] + schalter + [befehl]
+            try:
+                fertig = subprocess.run(zeile, capture_output=True, text=True, timeout=15)
+                rc, aus = fertig.returncode, (fertig.stderr or fertig.stdout or "").strip()
+            except Exception as exc:                    # noqa: BLE001
+                rc, aus = 1, f"{type(exc).__name__}: {exc}"
+            if rc == 0:
+                return True, f"{befehl} ausgeloest" + (" (--no-block)" if schalter else "")
         ersatz = self._praefix + ["/usr/bin/systemd-run",
                                   f"--unit=fdc-{befehl}", "--collect",
                                   "--on-active=1", "/usr/bin/systemctl", befehl]

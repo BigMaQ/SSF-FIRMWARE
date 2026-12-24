@@ -1,7 +1,7 @@
 {
-  "version": "0.12.73",
+  "version": "0.12.74",
   "datum": "2026-12-24",
-  "hinweis": "poweroff auch ohne sudo-Recht (systemd-run)",
+  "hinweis": "poweroff: sudoers-kompatibel",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "943b15df11afeee62ad2a78cbf21cf226fd14941ee93bffd7308c0292355c856",
-      "bytes": 63016
+      "sha256": "a70d0381f5fe4216ed0885b2ca2a2860e51a46823f02fc301286804909abcf77",
+      "bytes": 63338
     },
     {
       "pfad": "tools/panel_diag.py",
