@@ -1,7 +1,7 @@
 {
-  "version": "0.12.52",
+  "version": "0.12.53",
   "datum": "2026-12-24",
-  "hinweis": "Info-Overlay: Sprache, gruener Kasten, deutsche Begriffe",
+  "hinweis": "Viewer folgt der FDC-Sprache (geraet.lang)",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "7ef47a9c445f4fc8c6a3bc3e8530a7fb9d24d2237a814340dc62702a21e52ecf",
-      "bytes": 86140
+      "sha256": "395829b359ec796965ef8af298f8443b0d9fe82112f6517213d95263dd44590e",
+      "bytes": 86767
     },
     {
       "pfad": "tools/panel_agent.py",

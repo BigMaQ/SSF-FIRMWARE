@@ -374,7 +374,7 @@ class PanelFenster(DiagFensterMixin, QWidget):
 
     def _wartemeldung(self) -> str:
         """Text für „kein Bild" — in der Sprache des FDC (panel_lang)."""
-        code = panel_lang.sprache()
+        code = _sprache_client()
         if not self._letzter_frame:
             return f"{self.panel_id}\n{panel_lang.text('warte_erstes_bild', code)}"
         sekunden = time.monotonic() - self._letzter_frame
@@ -509,9 +509,9 @@ class PanelFenster(DiagFensterMixin, QWidget):
             if bericht is not None and getattr(bericht, "fehler", False):
                 _gedreht_zeichnen(maler, QRectF(self.rect()), self.rotate,
                                   lambda fl: diag_splash_zeichnen(
-                                      maler, fl, bericht, panel_lang.sprache()))
+                                      maler, fl, bericht, _sprache_client()))
             else:
-                code = panel_lang.sprache()
+                code = _sprache_client()
                 _gedreht_zeichnen(maler, QRectF(self.rect()), self.rotate,
                                   lambda fl: unavail_zeichnen(
                                       maler, fl, self.panel_id,
@@ -530,7 +530,7 @@ class PanelFenster(DiagFensterMixin, QWidget):
             # schmales Band, damit man es sieht ohne das Panel zu verdecken.
             bericht = self.selbstauskunft()
             if bericht is not None:
-                code = panel_lang.sprache()
+                code = _sprache_client()
                 texte = problem_texte(bericht, code)
                 # Fehlender Schirm zuerst: das erklärt, warum zwei Panels
                 # übereinander liegen — dringlicher als eine schiefe Uhr.
@@ -824,7 +824,7 @@ class CanvasFenster(DiagFensterMixin, QWidget):
                         _gedreht_zeichnen(
                             maler, QRectF(*teil["rect"]), teil_grad,
                             lambda fl: diag_splash_zeichnen(
-                                maler, fl, bericht, panel_lang.sprache()))
+                                maler, fl, bericht, _sprache_client()))
                     else:
                         _gedreht_zeichnen(
                             maler, QRectF(*teil["rect"]), teil_grad,
@@ -866,7 +866,7 @@ class CanvasFenster(DiagFensterMixin, QWidget):
                 ota_popup(maler, QRectF(self.rect()), text, punkt)
         # Geräteproblem oder fehlender Schirm: schmales Band, Bild bleibt
         bericht = self.selbstauskunft()
-        texte = problem_texte(bericht, panel_lang.sprache()) if bericht else []
+        texte = problem_texte(bericht, _sprache_client()) if bericht else []
         fehlt = schirm_warnung(len(QApplication.screens()), list(self.teile))
         if fehlt:
             texte.insert(0, fehlt)
@@ -1416,7 +1416,7 @@ class SetupFenster(QWidget):
         maler = QPainter(self)
         try:
             maler.fillRect(self.rect(), Qt.black)
-            code = panel_lang.sprache()
+            code = _sprache_client()
             self._letzte_sprache = code
             hinweis, netz = fenster_hinweis()
             if hinweis:
@@ -1625,10 +1625,26 @@ def netz_rate() -> tuple[float, float]:
     return _NETZ_STAND["rx_rate"], _NETZ_STAND["tx_rate"]
 
 
+def _sprache_client() -> str:
+    """Sprache wie sie der Agent meldet: Geraeteeintrag (Beacon) vor Cache.
+
+    Der Viewer las bisher nur den Cache (``panel_lang.sprache()`` ohne Geraet)
+    — der stand auf „de", waehrend der FDC „en" sendete.  Deshalb blieb das
+    Overlay (und der DIAG-Text) deutsch, obwohl /status „en" meldete.
+    """
+    try:
+        daten = json.loads(Path("/etc/fdc/geraet.json").read_text(encoding="utf-8"))
+        if isinstance(daten, dict) and daten:
+            return panel_lang.sprache(daten)
+    except Exception:                                   # noqa: BLE001
+        pass
+    return panel_lang.sprache()
+
+
 def _ol(schluessel: str, ersatz: str) -> str:
     """Overlay-Beschriftung in der Sprache des Clients (folgt dem FDC)."""
     try:
-        return panel_lang.text(schluessel, panel_lang.sprache()) or ersatz
+        return panel_lang.text(schluessel, _sprache_client()) or ersatz
     except Exception:                                   # noqa: BLE001
         return ersatz
 
