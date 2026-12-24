@@ -962,6 +962,15 @@ def units_installieren(ziel: str = STANDARD_ZIEL,
                 if "[Install]" in Path(pfad).read_text(encoding="utf-8"):
                     subprocess.run(["systemctl", "enable", name], check=False,
                                    capture_output=True, timeout=30)
+                    # Ein NEUER Dienst muss auch anlaufen — enable allein startet
+                    # ihn erst beim naechsten Neustart (Befund 25.12.:
+                    # fdc-powertaste.service lag still, der Netzschalter ging
+                    # weiter an logind).  Laufende Dienste nicht anfassen.
+                    laeuft = subprocess.run(["systemctl", "is-active", name],
+                                            capture_output=True, text=True, timeout=15)
+                    if (laeuft.stdout or "").strip() != "active":
+                        subprocess.run(["systemctl", "start", name], check=False,
+                                       capture_output=True, timeout=60)
             except (OSError, subprocess.SubprocessError):
                 continue
     return geaendert

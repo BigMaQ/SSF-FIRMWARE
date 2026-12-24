@@ -1,7 +1,7 @@
 {
-  "version": "0.12.78",
+  "version": "0.12.79",
   "datum": "2026-12-24",
-  "hinweis": "Powertaste-Diagnose erweitert",
+  "hinweis": "Neue Dienste starten sofort nach dem Update",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -40,8 +40,8 @@
     },
     {
       "pfad": "tools/ota_update.py",
-      "sha256": "72b244fbfa9c5bd8d10f4d0f52b515982e7e389adab0518d3d2ca694855033df",
-      "bytes": 50918
+      "sha256": "73d6eb31d9aea0f8c53a01bd36f3b0df63e3425b05336f548554abd81161db54",
+      "bytes": 51612
     },
     {
       "pfad": "tools/geraet_ident.py",
