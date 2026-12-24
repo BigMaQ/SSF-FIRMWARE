@@ -771,9 +771,9 @@ def _powertaste_zustand(praefix: Optional[list[str]] = None) -> dict:
         "logind": logind,
         # Ohne sudo: loginctl/systemd-inhibit duerfen auch normale Benutzer fragen
         "logind_effective": _befehl(["sh", "-c",
-                                     "loginctl show-logind -p HandlePowerKey 2>&1; "
-                                     "loginctl show-logind -p HandlePowerKeyLongPress 2>&1"],
-                                    None),
+                                     "systemctl show systemd-logind "
+                                     "-p HandlePowerKey -p HandlePowerKeyLongPress "
+                                     "-p HandleLidSwitch 2>&1"], None),
         "inhibitoren": _befehl(["sh", "-c",
                                 "systemd-inhibit --list --no-pager 2>&1 | head -12"], None),
         "sitzungen": _befehl(["sh", "-c", "loginctl list-sessions --no-legend 2>&1 | head -6"], None),
