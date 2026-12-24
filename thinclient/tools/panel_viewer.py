@@ -1766,6 +1766,36 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
     except Exception:                                   # noqa: BLE001
         pass
 
+    # ---------------------------------------------------------------- Updates
+    # Spiegel der FDC-Automatik: ON gruen, OFF gelb (Vorgabe 24.12.).
+    try:
+        try:
+            from tools import os_update as _osu
+        except ImportError:
+            import os_update as _osu                          # type: ignore
+        auto = {}
+        stand = {}
+        try:
+            auto = _osu.auto_config_lesen() or {}
+            stand = _osu.zustand_lesen() or {}
+        except Exception:                                     # noqa: BLE001
+            pass
+        for schluessel, feld, ersatz in (
+                ("ol_upd_os", "os_auto", "OS-Auto-Update"),
+                ("ol_upd_fw", "firmware_auto", "FW-Auto-Update")):
+            an = bool(auto.get(feld))
+            text = (_ol("ol_on", "an").upper() if an
+                    else _ol("ol_off", "aus").upper())
+            rein("Updates", schluessel, ersatz, text, "ok" if an else "warn")
+        try:
+            pakete = int(stand.get("anzahl") or 0)
+            rein("Updates", "ol_upd_pakete", "OS-Pakete offen", str(pakete),
+                 "ok" if pakete == 0 else "warn")
+        except (TypeError, ValueError):
+            pass
+    except Exception:                                         # noqa: BLE001
+        pass
+
     # ---------------------------------------------------------- Power-Off-Timer
     # „Triggered", sobald kein Bild und kein FDC-Kontakt mehr da ist; sonst der
     # laufende Countdown (HH:MM ab einer Stunde, sonst MM:SS).

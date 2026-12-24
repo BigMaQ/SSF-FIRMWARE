@@ -1,7 +1,7 @@
 {
-  "version": "0.12.76",
+  "version": "0.12.77",
   "datum": "2026-12-24",
-  "hinweis": "Netzschalter-Dienst + Gesperrt-Meldung",
+  "hinweis": "Overlay: Update-Automatik",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "d8307d117018f0ef13895f6975b2e11afc71a600e126ce9b426a50ae5275aa26",
-      "bytes": 107366
+      "sha256": "08ef6683f6fb0f4e8190b7b328698d0c98637afa3d99ce21dcfefc7944850350",
+      "bytes": 108663
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "a6b9eba2414490e2372ff3dea5a9f472f77531916ab4761a9052ffd59194cd96",
-      "bytes": 26544
+      "sha256": "6d055b8b60741e4f101639120b881cfe4fd2f02d6422d12e25acc5e489b86941",
+      "bytes": 27394
     },
     {
       "pfad": "tools/panel_selfcheck.py",
