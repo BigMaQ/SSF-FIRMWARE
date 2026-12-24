@@ -1,7 +1,7 @@
 {
-  "version": "0.12.60",
+  "version": "0.12.61",
   "datum": "2026-12-24",
-  "hinweis": "Quasi-Beacon: FDC-Kontakt zaehlt wie Beacon",
+  "hinweis": "Overlay: Subnetz, CPU, Bildluecken, Statusgruppe",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "f20bd2b6b11ee9f015510a41f82caf1d5f586d208cddb4b5d1f2c05ca10f2020",
-      "bytes": 94068
+      "sha256": "f9e9bede35852876e1a3dffc6107bb04e68dbb9deae0a51e8c47cb3a1dc56f31",
+      "bytes": 97999
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "81b92a005cfa35b22a536dea67e0c641d624180dfd8dc3b2ce12027aabf85f3a",
-      "bytes": 21848
+      "sha256": "f8b4ac2bc9998351422f0b66eaafbec2236eb23987878f6e48c53ed233a07d2d",
+      "bytes": 23154
     },
     {
       "pfad": "tools/panel_selfcheck.py",

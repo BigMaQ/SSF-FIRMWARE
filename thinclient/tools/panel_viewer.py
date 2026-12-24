@@ -1266,10 +1266,22 @@ STREAM_STATE = "/tmp/fdc-stream.json"
 _letzte_merkung = 0.0
 
 
+#: Bildluecken (grob „dropped frames"): Abstand zwischen zwei Bildern eines
+#: Panels, der deutlich ueber dem normalen Takt liegt.
+_BILD_LUECKE = {"letzte": {}, "anzahl": 0, "luecke_s": 0.6}
+
+
 def bild_merken(panel: str = "") -> None:
     """Letztes ankommendes Bild vermerken (fuer Auto-Power-off)."""
     global _letzte_merkung
     jetzt = time.time()
+    try:
+        vorher = _BILD_LUECKE["letzte"].get(panel)
+        if vorher is not None and (jetzt - vorher) > _BILD_LUECKE["luecke_s"]:
+            _BILD_LUECKE["anzahl"] += 1
+        _BILD_LUECKE["letzte"][panel] = jetzt
+    except Exception:                                   # noqa: BLE001
+        pass
     if jetzt - _letzte_merkung < 5.0:
         return
     _letzte_merkung = jetzt
@@ -1658,6 +1670,32 @@ _OL_FARBEN = {
 }
 
 
+_CPU_STAND = {"zeit": 0.0, "idle": 0, "total": 0, "last": 0.0}
+
+
+def cpu_last() -> float:
+    """CPU-Last in Prozent seit dem letzten Aufruf (aus ``/proc/stat``)."""
+    try:
+        with open("/proc/stat", encoding="utf-8") as datei:
+            felder = datei.readline().split()[1:]
+        werte = [int(x) for x in felder]
+    except (OSError, ValueError, IndexError):
+        return 0.0
+    total = sum(werte)
+    idle = werte[3] + (werte[4] if len(werte) > 4 else 0)
+    alt = dict(_CPU_STAND)
+    _CPU_STAND.update(zeit=time.time(), idle=idle, total=total)
+    if not alt["total"]:
+        return 0.0
+    d_total = total - alt["total"]
+    d_idle = idle - alt["idle"]
+    if d_total <= 0 or d_idle < 0:
+        return _CPU_STAND["last"]
+    last = max(0.0, min(100.0, 100.0 * (d_total - d_idle) / d_total))
+    _CPU_STAND["last"] = last
+    return last
+
+
 def _ol_stufe(wert: float, warn: float, fehler: float) -> str:
     """Prozentwerte einordnen (je hoeher, desto schlimmer)."""
     if wert >= fehler:
@@ -1674,10 +1712,12 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
     Wert: ``ok`` gruen, ``warn`` gelb, ``fehler`` rot, ``neutral`` hell.
     """
     eintraege: list[tuple[str, str, str, str]] = []
+    staende: list[tuple[str, str, str]] = []
 
     def rein(gruppe: str, schluessel: str, ersatz: str,
              wert: object, zustand: str = "neutral") -> None:
         eintraege.append((gruppe, _ol(schluessel, ersatz), str(wert), zustand))
+        staende.append((gruppe, schluessel, zustand))
 
     # ---------------------------------------------------------------- System
     try:
@@ -1831,6 +1871,26 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
         rein("Network", "ol_ip", "IP", f"{ip}", "neutral")
         rein("Network", "ol_network", "Netz", art,
              "ok" if art not in ("—", "") else "fehler")
+        # Subnetz-Vergleich: FDC und Client im selben /24?  Der UDP-Beacon ist
+        # ein Broadcast und kommt nur im eigenen Netz an (Vorgabe 24.12.).
+        try:
+            try:
+                from tools import power_idle as _pi3
+            except ImportError:
+                import power_idle as _pi3                # type: ignore
+            fdc_ip = str(getattr(_pi3, "fdc_adresse_lesen", lambda: "")() or "").strip()
+        except Exception:                               # noqa: BLE001
+            fdc_ip = ""
+        if fdc_ip and ip and ip != "—":
+            eigen = ".".join(str(ip).split(".")[:3])
+            fremd = ".".join(fdc_ip.split(".")[:3])
+            if eigen == fremd:
+                rein("Network", "ol_subnet", "Subnet", _ol("ol_same", "Gleich"), "ok")
+            else:
+                rein("Network", "ol_subnet", "Subnet",
+                     f"{_ol('ol_diff', 'Anders (VLAN!)')}  {fremd}.x ≠ {eigen}.x", "warn")
+        else:
+            rein("Network", "ol_subnet", "Subnet", "—", "warn")
     except Exception:                                   # noqa: BLE001
         pass
     try:
@@ -1869,10 +1929,39 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
             rein("Performance", "ol_image_data", "Bilddaten", text)
     except Exception:                                   # noqa: BLE001
         pass
+    try:
+        last = cpu_last()
+        rein("Performance", "ol_cpu", "CPU-Last", f"{last:.0f} %",
+             _ol_stufe(last, 80.0, 95.0))
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        luecken = int(_BILD_LUECKE.get("anzahl", 0))
+        rein("Performance", "ol_gaps", "Bildluecken", str(luecken),
+             "ok" if luecken == 0 else ("warn" if luecken < 5 else "fehler"))
+    except Exception:                                   # noqa: BLE001
+        pass
     rest = max(0.0, _INFO_STAND["bis"] - time.time())
     rein("Performance", "ol_until", "Overlay-Timeout",
          f"{int(rest) // 60:02d}:{int(rest) % 60:02d}",
          "warn" if rest <= 10 else "ok")
+
+    # ---------------------------------------------------------- Status (Summe)
+    # Netzverkehr und Bildrate sind absichtlich NICHT in der Wertung: bei
+    # wenig Aenderung sind beide legitim niedrig.  Bildluecken, CPU-Last,
+    # Speicher, SSD, Panels und Beacons zaehlen.
+    aussen = {"ol_traffic", "ol_rate", "ol_until"}
+    zuordnung = (("ol_net", "Network", "Netzwerk"), ("ol_client", "System", "Client"),
+                 ("ol_fdcsim", "Sim/FDC", "FDC/Sim"), ("ol_perf", "Performance", "Performance"))
+    for schluessel, gruppe, ersatz in zuordnung:
+        zustaende = [z for g, k, z in staende if g == gruppe and k not in aussen]
+        if "fehler" in zustaende:
+            text, zustand = "FAIL", "fehler"
+        elif "warn" in zustaende:
+            text, zustand = "WARN", "warn"
+        else:
+            text, zustand = "OK", "ok"
+        rein("Status", schluessel, ersatz, text, zustand)
     return eintraege
 
 
