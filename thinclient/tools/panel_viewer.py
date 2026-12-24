@@ -1649,108 +1649,54 @@ def _ol(schluessel: str, ersatz: str) -> str:
         return ersatz
 
 
-def info_zeilen(fenster) -> list[str]:
-    """Inhalt des Support-Overlays — in der Sprache des Clients."""
-    zeilen: list[str] = []
+#: Farben der Overlay-Werte: gut / Warnung / Fehler / neutral.
+_OL_FARBEN = {
+    "ok": (110, 225, 145),
+    "warn": (245, 205, 90),
+    "fehler": (245, 110, 110),
+    "neutral": (225, 235, 245),
+}
 
-    def rein(text: str) -> None:
-        if text:
-            zeilen.append(text)
 
+def _ol_stufe(wert: float, warn: float, fehler: float) -> str:
+    """Prozentwerte einordnen (je hoeher, desto schlimmer)."""
+    if wert >= fehler:
+        return "fehler"
+    if wert >= warn:
+        return "warn"
+    return "ok"
+
+
+def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
+    """Overlay-Inhalt als ``(Gruppe, Beschriftung, Wert, Zustand)``.
+
+    Gruppen: System / Sim/FDC / Network / Performance.  ``Zustand`` faerbt den
+    Wert: ``ok`` gruen, ``warn`` gelb, ``fehler`` rot, ``neutral`` hell.
+    """
+    eintraege: list[tuple[str, str, str, str]] = []
+
+    def rein(gruppe: str, schluessel: str, ersatz: str,
+             wert: object, zustand: str = "neutral") -> None:
+        eintraege.append((gruppe, _ol(schluessel, ersatz), str(wert), zustand))
+
+    # ---------------------------------------------------------------- System
     try:
-        rein(f"{_ol('ol_hostname', 'Hostname')}: {socket.gethostname()}")
+        rein("System", "ol_hostname", "Hostname", socket.gethostname())
     except Exception:                                   # noqa: BLE001
         pass
     try:
         daten = json.loads(Path("/etc/fdc/geraet.json").read_text(encoding="utf-8"))
     except Exception:                                   # noqa: BLE001
         daten = {}
-    rein(f"{_ol('ol_name', 'Name')}: {str((daten or {}).get('name') or '—')}")
+    rein("System", "ol_name", "Name", str((daten or {}).get("name") or "—"))
     try:
-        netz_art = panel_selfcheck.netz_live() or "—"
-        rein(f"{_ol('ol_ip', 'IP')}: {panel_selfcheck.eigene_ip() or '—'}"
-             f"   {_ol('ol_network', 'Netz')}: {netz_art}")
+        rein("System", "ol_version", "Version", panel_selfcheck.paket_version() or "—")
     except Exception:                                   # noqa: BLE001
         pass
     try:
-        teile = getattr(fenster, "teile", None)
-        namen = list(teile.keys()) if isinstance(teile, dict) else [
-            str(getattr(fenster, "panel_id", "") or "")]
-        namen = [n for n in namen if n]
-        mit_bild = [n for n in namen
-                    if isinstance(teile, dict) and teile.get(n, {}).get("pixmap") is not None]
-        rein(f"{_ol('ol_panels', 'Panels gebunden')}: {', '.join(namen) if namen else '—'}")
-        rein(f"{_ol('ol_panels_image', 'Panels mit Bild')}: {len(mit_bild)}/{len(namen) if namen else 0}")
-    except Exception:                                   # noqa: BLE001
-        pass
-    try:
-        aktiv = bool(fenster._stream_aktiv()) if hasattr(fenster, "_stream_aktiv") else None
-        zustand = (_ol('ol_active', 'laeuft') if aktiv
-                   else (_ol('ol_broken', 'gestoert') if aktiv is False
-                         else _ol('ol_unknown', 'unbekannt')))
-        rein(f"{_ol('ol_stream', 'Bilddatenstrom')}: {zustand}"
-             f"   {_ol('ol_engine', 'Engine')}: {getattr(fenster, 'engine', '') or '—'}")
-    except Exception:                                   # noqa: BLE001
-        pass
-    try:
-        rein(f"{_ol('ol_version', 'Version')}: {panel_selfcheck.paket_version()}")
-    except Exception:                                   # noqa: BLE001
-        pass
-    try:
-        bericht = fenster.selbstauskunft() if hasattr(fenster, "selbstauskunft") else None
-        if bericht is not None:
-            for schluessel, wert in getattr(bericht, "zeilen", []):
-                if schluessel == "Build":
-                    rein(f"Build: {wert}")
-    except Exception:                                   # noqa: BLE001
-        pass
-    # Bildrate: was der Viewer gerade wirklich bekommt
-    try:
-        fps = None
-        if hasattr(fenster, "bildrate"):
-            teile = getattr(fenster, "teile", None) or {}
-            if teile:
-                fps = sum(float(fenster.bildrate(k)) for k in teile)
-        if fps is None:
-            fenster_fps = getattr(fenster, "_fps_fenster", None)
-            if fenster_fps is not None:
-                fps = len(fenster_fps) / 2.0
-        if fps is not None:
-            rein(f"{_ol('ol_rate', 'Bildrate')}: {fps:.1f} fps")
-    except Exception:                                   # noqa: BLE001
-        pass
-    try:
-        rx, tx = netz_rate()
-        rein(f"{_ol('ol_traffic', 'Netzverkehr (RX/TX)')}: RX {rx:.0f} kB/s   TX {tx:.0f} kB/s")
-    except Exception:                                   # noqa: BLE001
-        pass
-    try:
-        bisher = int(getattr(fenster, "_bisher", 0) or 0)
-        summe = float(getattr(fenster, "_kb_summe", 0.0) or 0.0)
-        if bisher and summe:
-            kb_bild = summe / bisher
-            fps_wert = len(getattr(fenster, "_fps_fenster", []) or []) / 2.0
-            rein(f"{_ol('ol_image_data', 'Bilddaten')}: {kb_bild:.0f} "
-                 f"{_ol('ol_per_image', 'kB/Bild')}"
-                 + (f"  ->  {kb_bild * fps_wert:.0f} kB/s" if fps_wert else ""))
-    except Exception:                                   # noqa: BLE001
-        pass
-    try:
-        rein(f"{_ol('ol_lang', 'Sprache')}: {_sprache_client()}")
-    except Exception:                                   # noqa: BLE001
-        pass
-    # Abschaltsperre (Einrichtung / Update / kein Netz) — der Grund steht im
-    # Zustand des Auto-Power-off.
-    try:
-        try:
-            from tools import power_idle as _pi
-        except ImportError:
-            import power_idle as _pi                    # type: ignore
-        grund = (getattr(_pi, "zustand_lesen", lambda: {})() or {}).get("gesperrt")
-        if grund:
-            rein(f"{_ol('ol_gesperrt', 'Abschalten gesperrt')}: {grund}")
-        else:
-            rein(f"{_ol('ol_gesperrt', 'Abschalten gesperrt')}: —")
+        code = _sprache_client()
+        rein("System", "ol_lang", "Sprache", code or "—",
+             "warn" if code in ("", "de") and code == "" else "neutral")
     except Exception:                                   # noqa: BLE001
         pass
     try:
@@ -1764,53 +1710,180 @@ def info_zeilen(fenster) -> list[str]:
         gesamt = werte.get("MemTotal", 0) / 1024.0
         frei = werte.get("MemAvailable", werte.get("MemFree", 0)) / 1024.0
         if gesamt:
-            rein(f"{_ol('ol_ram', 'Speicher')}: {gesamt - frei:.0f} / {gesamt:.0f} MB")
+            belegt = gesamt - frei
+            rein("System", "ol_ram", "Speicher",
+                 f"{belegt:.0f} / {gesamt:.0f} MB",
+                 _ol_stufe(100.0 * belegt / gesamt, 85.0, 95.0))
     except Exception:                                   # noqa: BLE001
         pass
     try:
         import shutil
         belegung = shutil.disk_usage("/")
-        rein(f"{_ol('ol_disk', 'SSD belegt')}: "
-             f"{belegung.used / 2 ** 30:.1f} / {belegung.total / 2 ** 30:.1f} GB"
-             f" ({100.0 * belegung.used / max(1, belegung.total):.0f} %)")
+        anteil = 100.0 * belegung.used / max(1, belegung.total)
+        rein("System", "ol_disk", "SSD belegt",
+             f"{belegung.used / 2 ** 30:.1f} / {belegung.total / 2 ** 30:.1f} GB ({anteil:.0f} %)",
+             _ol_stufe(anteil, 80.0, 92.0))
     except Exception:                                   # noqa: BLE001
         pass
-    rein(f"{_ol('ol_until', 'Overlay bis')}: "
+
+    # --------------------------------------------------------------- Sim/FDC
+    try:
+        teile = getattr(fenster, "teile", None)
+        namen = list(teile.keys()) if isinstance(teile, dict) else [
+            str(getattr(fenster, "panel_id", "") or "")]
+        namen = [n for n in namen if n]
+        mit_bild = [n for n in namen
+                    if isinstance(teile, dict) and teile.get(n, {}).get("pixmap") is not None]
+        rein("Sim/FDC", "ol_panels", "Panels gebunden",
+             ", ".join(namen) if namen else "—")
+        zustand = "neutral"
+        if namen:
+            zustand = ("ok" if len(mit_bild) == len(namen)
+                       else ("warn" if mit_bild else "fehler"))
+        rein("Sim/FDC", "ol_panels_image", "Panels mit Bild",
+             f"{len(mit_bild)}/{len(namen)}", zustand)
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        aktiv = bool(fenster._stream_aktiv()) if hasattr(fenster, "_stream_aktiv") else None
+        if aktiv:
+            text, zustand = _ol("ol_active", "laeuft"), "ok"
+        elif aktiv is False:
+            text, zustand = _ol("ol_broken", "gestoert"), "fehler"
+        else:
+            text, zustand = _ol("ol_unknown", "unbekannt"), "warn"
+        rein("Sim/FDC", "ol_stream", "Bilddatenstrom", text, zustand)
+        rein("Sim/FDC", "ol_engine", "Engine", getattr(fenster, "engine", "") or "—",
+             "ok" if getattr(fenster, "engine", "") else "warn")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        try:
+            from tools import power_idle as _pi
+        except ImportError:
+            import power_idle as _pi                    # type: ignore
+        grund = (getattr(_pi, "zustand_lesen", lambda: {})() or {}).get("gesperrt")
+        rein("Sim/FDC", "ol_gesperrt", "Abschalten gesperrt",
+             grund or "—", "warn" if grund else "ok")
+    except Exception:                                   # noqa: BLE001
+        pass
+
+    # ------------------------------------------------------------- Network
+    try:
+        ip = panel_selfcheck.eigene_ip() or "—"
+        art = panel_selfcheck.netz_live() or "—"
+        rein("Network", "ol_ip", "IP", f"{ip}", "neutral")
+        rein("Network", "ol_network", "Netz", art,
+             "ok" if art not in ("—", "") else "fehler")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        rx, tx = netz_rate()
+        rein("Network", "ol_traffic", "Netzverkehr (RX/TX)",
+             f"RX {rx:.0f} kB/s   TX {tx:.0f} kB/s",
+             "ok" if (rx + tx) > 0 else "warn")
+    except Exception:                                   # noqa: BLE001
+        pass
+
+    # --------------------------------------------------------- Performance
+    try:
+        fps = None
+        if hasattr(fenster, "bildrate"):
+            teile = getattr(fenster, "teile", None) or {}
+            if teile:
+                fps = sum(float(fenster.bildrate(k)) for k in teile)
+        if fps is None:
+            fenster_fps = getattr(fenster, "_fps_fenster", None)
+            if fenster_fps is not None:
+                fps = len(fenster_fps) / 2.0
+        if fps is not None:
+            rein("Performance", "ol_rate", "Bildrate", f"{fps:.1f} fps",
+                 "ok" if fps >= 5 else ("warn" if fps > 0 else "fehler"))
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        bisher = int(getattr(fenster, "_bisher", 0) or 0)
+        summe = float(getattr(fenster, "_kb_summe", 0.0) or 0.0)
+        if bisher and summe:
+            kb_bild = summe / bisher
+            fps_wert = len(getattr(fenster, "_fps_fenster", []) or []) / 2.0
+            text = f"{kb_bild:.0f} {_ol('ol_per_image', 'kB/Bild')}"
+            if fps_wert:
+                text += f"  ->  {kb_bild * fps_wert:.0f} kB/s"
+            rein("Performance", "ol_image_data", "Bilddaten", text)
+    except Exception:                                   # noqa: BLE001
+        pass
+    rein("Performance", "ol_until", "Overlay bis",
          f"{time.strftime('%H:%M:%S', time.localtime(_INFO_STAND['bis']))}"
-         f" ({_ol('ol_duration', 'Dauer')} {int(info_dauer())} {_ol('ol_seconds', 's')})")
-    return zeilen
+         f"  ({_ol('ol_duration', 'Dauer')} {int(info_dauer())} {_ol('ol_seconds', 's')})")
+    return eintraege
+
+
+def info_zeilen(fenster) -> list[str]:
+    """Nur der Text (eine Zeile je Eintrag) — fuer Logs und Tests."""
+    return [f"{beschriftung}: {wert}"
+            for _gruppe, beschriftung, wert, _zustand in info_eintraege(fenster)]
 
 def info_zeichnen(maler, fenster) -> None:
-    """Overlay ueber das Bild malen — Instrumente laufen darunter weiter."""
+    """Overlay ueber das Bild malen — Gruppen, Spalten, Farben.
+
+    Gruen = gut, gelb = Warnung, rot = Fehler (Vorgabe 24.12.: „Faulted Werte
+    rot, Warnings gelb, Gutes gruen").  Gegliedert in System / Sim/FDC /
+    Network / Performance.
+    """
     if not info_overlay_aktiv():
         return
     from PySide6.QtGui import QColor, QFont
 
-    zeilen = info_zeilen(fenster)
-    breite = max(320, int(fenster.width() * 0.42))
-    hoehe = 18 + 22 * len(zeilen) + 14
+    eintraege = info_eintraege(fenster)
+    if not eintraege:
+        return
+    gruppen: list[str] = []
+    for gruppe, _, _, _ in eintraege:
+        if gruppe not in gruppen:
+            gruppen.append(gruppe)
+    zeilen_anzahl = len(eintraege) + len(gruppen)      # + je eine Gruppenzeile
+    breite = max(360, int(fenster.width() * 0.46))
+    hoehe = 20 + 21 * zeilen_anzahl + len(gruppen) * 5 + 10
     x0 = int(fenster.width() * 0.03)
     y0 = int(fenster.height() * 0.04)
+
     maler.save()
-    maler.setOpacity(0.82)
-    maler.fillRect(x0, y0, breite, hoehe, QColor(8, 12, 18))
+    maler.setOpacity(0.84)
+    maler.setBrush(QColor(8, 12, 18))
+    maler.setPen(Qt.NoPen)
+    maler.drawRect(x0, y0, breite, hoehe)
     maler.setOpacity(1.0)
     maler.setPen(QColor(90, 190, 120))
-    # Pinsel ausdruecklich leeren: nach dem Bild-Zweig stand hier manchmal noch
-    # ein gruener Pinsel -> drawRect fuellte den ganzen Kasten gruen
-    # („ab und zu komplett gruen", Befund 24.12.).
     maler.setBrush(Qt.NoBrush)
     maler.drawRect(x0, y0, breite, hoehe)
-    schrift = QFont()
-    schrift.setPointSize(11)
-    maler.setFont(schrift)
-    maler.setPen(QColor(225, 235, 245))
-    y = y0 + 24
-    for zeile in zeilen:
-        maler.drawText(x0 + 12, y, zeile[:80])
-        y += 22
-    maler.restore()
 
+    schrift = QFont()
+    schrift.setPointSize(10)
+    maler.setFont(schrift)
+    werte_breite = int(maler.fontMetrics().horizontalAdvance("Netzverkehr (RX/TX): ") + 8)
+    werte_breite = min(werte_breite, breite - 130)
+    y = y0 + 22
+    letzte_gruppe = None
+    for gruppe, beschriftung, wert, zustand in eintraege:
+        if gruppe != letzte_gruppe:
+            if letzte_gruppe is not None:
+                y += 5
+            schrift_g = QFont()
+            schrift_g.setPointSize(9)
+            schrift_g.setBold(True)
+            maler.setFont(schrift_g)
+            maler.setPen(QColor(120, 170, 230))
+            maler.drawText(x0 + 12, y, gruppe.upper())
+            y += 21
+            maler.setFont(schrift)
+            letzte_gruppe = gruppe
+        maler.setPen(QColor(170, 182, 195))
+        maler.drawText(x0 + 16, y, beschriftung[:30])
+        maler.setPen(QColor(*_OL_FARBEN.get(zustand, _OL_FARBEN["neutral"])))
+        maler.drawText(x0 + 16 + werte_breite, y, wert[:70])
+        y += 21
+    maler.restore()
 
 def info_takt(fenster) -> None:
     """1-s-Takt: Auftrag pruefen und Anzeige nachfuehren.

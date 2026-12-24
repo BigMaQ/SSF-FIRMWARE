@@ -1,7 +1,7 @@
 {
-  "version": "0.12.55",
+  "version": "0.12.56",
   "datum": "2026-12-24",
-  "hinweis": "Power-Meldungen i18n, Overlay: Sprache/Sperre/RAM/SSD",
+  "hinweis": "Info-Overlay: Gruppen + Ampelfarben",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "da1d80d6e1e625f3032405e8210a635a9c6961cee02f62745698658bfe2fab83",
-      "bytes": 88546
+      "sha256": "13748061b7fdb0648caaa9bd6bdcaa253f62184f36fac6611745831c087c0c1c",
+      "bytes": 91183
     },
     {
       "pfad": "tools/panel_agent.py",
