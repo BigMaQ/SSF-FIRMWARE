@@ -1,7 +1,7 @@
 {
-  "version": "0.12.75",
+  "version": "0.12.76",
   "datum": "2026-12-24",
-  "hinweis": "Abschiedsbildschirm beim Herunterfahren/Neustart",
+  "hinweis": "Netzschalter-Dienst + Gesperrt-Meldung",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "5f3c6babc5cd6c7c13a35ecd6d9c48700af96f961f0fc5c0cb1377843026aef1",
-      "bytes": 104819
+      "sha256": "d8307d117018f0ef13895f6975b2e11afc71a600e126ce9b426a50ae5275aa26",
+      "bytes": 107366
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "5471d5e61bb9fcd4784037b1b4b424db9301e19020b689572f6ec1a7bbc06fb2",
-      "bytes": 25197
+      "sha256": "a6b9eba2414490e2372ff3dea5a9f472f77531916ab4761a9052ffd59194cd96",
+      "bytes": 26544
     },
     {
       "pfad": "tools/panel_selfcheck.py",

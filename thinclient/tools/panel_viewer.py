@@ -2121,6 +2121,7 @@ def info_takt(fenster) -> None:
 
     def tick() -> None:
         abschied_pruefen()
+        meldung_pruefen()
         neu = info_auftrag_pruefen()
         if neu or info_overlay_aktiv() or getattr(fenster, "_diag_sichtbar", False):
             fenster.update()
@@ -2251,6 +2252,73 @@ class AbschiedFenster(QWidget):
         maler = QPainter(self)
         self.zeichnen(maler)
         maler.end()
+
+
+#: „Gesperrt"-Meldung (z. B. Power-Knopf waehrend Einrichtung/Update).
+MELDUNG_DATEI = Path("/tmp/fdc-meldung.json")
+_MELDUNG = {"gesehen": 0.0, "fenster": [], "grund": "", "bis": 0.0}
+
+
+class MeldungFenster(AbschiedFenster):
+    """Vollbild-Hinweis „Gesperrt" mit Begruendung."""
+
+    def _weiterdrehen(self) -> None:
+        if _MELDUNG["bis"] and time.time() > _MELDUNG["bis"]:
+            try:
+                self._takt.stop()
+                self.close()
+            except Exception:                           # noqa: BLE001
+                pass
+            return
+        self.update()
+
+    def zeichnen(self, maler) -> None:                  # type: ignore[override]
+        from PySide6.QtGui import QColor, QFont
+
+        maler.fillRect(self.rect(), QColor(18, 6, 6))
+        hoch = self.height()
+        titel_schrift = QFont()
+        titel_schrift.setPointSize(max(28, int(hoch / 16)))
+        maler.setFont(titel_schrift)
+        maler.setPen(QColor(245, 110, 110))
+        maler.drawText(self.rect(), Qt.AlignCenter, _ol("sd_blocked", "Gesperrt"))
+        klein = QFont()
+        klein.setPointSize(max(12, int(hoch / 46)))
+        maler.setFont(klein)
+        maler.setPen(QColor(230, 235, 240))
+        unten = QRectF(0, hoch * 0.62, self.width(), hoch * 0.12)
+        maler.drawText(unten, Qt.AlignCenter, _MELDUNG["grund"] or
+                       _ol("pw_gesperrt", "Abschalten gerade nicht moeglich — bitte warten"))
+
+
+def meldung_pruefen() -> bool:
+    """Gesperrt-Meldung vom Netzschalter/Agenten lesen (True = neu)."""
+    try:
+        daten = json.loads(MELDUNG_DATEI.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(daten, dict) or not daten.get("schluessel"):
+        return False
+    try:
+        bis = float(daten.get("bis") or 0.0)
+    except (TypeError, ValueError):
+        bis = 0.0
+    if bis <= _MELDUNG["gesehen"] or bis <= time.time():
+        return False
+    _MELDUNG["gesehen"] = bis
+    _MELDUNG["bis"] = bis
+    schluessel = str(daten.get("schluessel"))
+    try:
+        _MELDUNG["grund"] = panel_lang.text(schluessel, _sprache_client()) or schluessel
+    except Exception:                                   # noqa: BLE001
+        _MELDUNG["grund"] = schluessel
+    from PySide6.QtGui import QGuiApplication
+    for schirm in QGuiApplication.screens():
+        fenster = MeldungFenster(schirm)
+        fenster.showFullScreen()
+        fenster.raise_()
+        _MELDUNG["fenster"].append(fenster)
+    return True
 
 
 def abschied_text(aktion: str) -> str:
