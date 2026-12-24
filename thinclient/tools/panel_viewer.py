@@ -1797,11 +1797,27 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
         except Exception:                               # noqa: BLE001
             alter = None
     if alter is None:
-        rein("Sim/FDC", "ol_beacon", "FDC-Beacon", "—", "warn")
+        rein("Sim/FDC", "ol_beacon", "FDC-Beacon (UDP)", "—", "warn")
     else:
-        rein("Sim/FDC", "ol_beacon", "FDC-Beacon",
+        rein("Sim/FDC", "ol_beacon", "FDC-Beacon (UDP)",
              f"{int(alter)} {_ol('ol_seconds', 's')}",
              "ok" if alter <= 45 else ("warn" if alter <= 300 else "fehler"))
+    # Der UDP-Beacon wird gesendet (Broadcast) — zwischen VLANs kommt er nicht
+    # an, obwohl der FDC offen ist (Befund 24.12.: „Beacon 7450 s last seen
+    # obwohl FDC offen").  Der Agent schreibt bei jeder Anfrage des FDC einen
+    # Herzschlag — der ist die verlaessliche Quelle.
+    kontakt = None
+    try:
+        roh = Path("/tmp/fdc-heartbeat").read_text(encoding="utf-8").strip()
+        kontakt = max(0.0, time.time() - float(roh))
+    except (OSError, ValueError):
+        kontakt = None
+    if kontakt is None:
+        rein("Sim/FDC", "ol_contact", "FDC-Kontakt (Agent)", "—", "warn")
+    else:
+        rein("Sim/FDC", "ol_contact", "FDC-Kontakt (Agent)",
+             f"{int(kontakt)} {_ol('ol_seconds', 's')}",
+             "ok" if kontakt <= 60 else ("warn" if kontakt <= 600 else "fehler"))
     try:
         try:
             from tools import power_idle as _pi
