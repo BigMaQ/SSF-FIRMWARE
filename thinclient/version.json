@@ -1,7 +1,7 @@
 {
-  "version": "0.12.64",
+  "version": "0.12.65",
   "datum": "2026-12-24",
-  "hinweis": "Overlay: Power-Off-Timer",
+  "hinweis": "Power-Off-Timer: Farbstufen, aus = rotes OFF",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "3c8696be4335bbac3fa0b8e828c02ba0ec1b6c40cc0e90f5979c36c557a29182",
-      "bytes": 100823
+      "sha256": "5e2cbaeb39c445f59c22b455c06f96c97fde49fd02e300976c9eb1627f854afc",
+      "bytes": 101064
     },
     {
       "pfad": "tools/panel_agent.py",

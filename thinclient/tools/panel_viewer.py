@@ -1782,8 +1782,12 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
         except Exception:                                   # noqa: BLE001
             pass
         auto_an = bool(cfg.get("an", True))
-        zusatz = "" if auto_an else f"  ({_ol('ol_off', 'aus')})"
-        if True:
+        zusatz = ""
+        if not auto_an:
+            # Auto-Off ist aus: kein Countdown, nur ein rotes OFF.
+            rein("System", "ol_poweroff", "Power Off",
+                 _ol("ol_off", "aus").upper(), "fehler")
+        if auto_an:
             try:
                 frist = float(cfg.get("auto_off_min", 60)) * 60.0
             except (TypeError, ValueError):
@@ -1804,16 +1808,17 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
             rest = frist - (time.time() - letzte) if letzte else frist
             if rest <= 0:
                 rein("System", "ol_poweroff", "Power Off",
-                     _ol("ol_triggered", "Triggered") + zusatz,
-                     "warn" if auto_an else "neutral")
+                     _ol("ol_triggered", "Triggered"), "fehler")
             else:
                 sekunden = int(rest)
                 if sekunden >= 3600:
                     text = f"{sekunden // 3600:h}:{sekunden % 3600 // 60:02d} h"
                 else:
                     text = f"{sekunden // 60:02d}:{sekunden % 60:02d}"
-                rein("System", "ol_poweroff", "Power Off", text + zusatz,
-                     ("warn" if rest < 300 else "ok") if auto_an else "neutral")
+                # Farbe des laufenden Timers: ueber 30 min gruen, bis 10 min
+                # gelb, darunter rot (Vorgabe 24.12.).
+                farbe = "ok" if rest > 1800 else ("warn" if rest > 600 else "fehler")
+                rein("System", "ol_poweroff", "Power Off", text, farbe)
     except Exception:                                       # noqa: BLE001
         pass
 
