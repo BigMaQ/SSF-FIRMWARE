@@ -80,10 +80,17 @@ MAX_BODY = 64 * 1024
 HERZSCHLAG = Path("/tmp/fdc-heartbeat")
 
 
-def herzschlag_schreiben(pfad: Path = HERZSCHLAG) -> None:
+def herzschlag_schreiben(pfad: Path = HERZSCHLAG, quelle: str = "") -> None:
+    """Zeitstempel (und wer gefragt hat) ablegen.
+
+    ``quelle`` ist die IP des Anrufers: nur so ist unterscheidbar, ob das
+    wirklich der FDC war oder z. B. GlassOut, das mit demselben Token weiter
+    pollt („FDC zu, aber Kontakt alle 4 s", Befund 24.12.).
+    """
     try:
         pfad.parent.mkdir(parents=True, exist_ok=True)
-        pfad.write_text(str(int(time.time())), encoding="utf-8")
+        inhalt = str(int(time.time())) + (f" {quelle}" if quelle else "")
+        pfad.write_text(inhalt, encoding="utf-8")
     except OSError:
         pass                      # Herzschlag ist Beiwerk, nie ein Fehlerfall
 
@@ -807,7 +814,8 @@ def baue_handler(system: System, token: str, startzeit: float):
         def _auth_ok(self) -> bool:
             if not token or self.headers.get("X-FDC-Token", "").strip() == token:
                 # Modulglobale lesen, damit Tests den Pfad ersetzen können
-                herzschlag_schreiben(HERZSCHLAG)
+                herzschlag_schreiben(HERZSCHLAG,
+                                     str(getattr(self, "client_address", ("",))[0] or ""))
                 # Wer mit gültigem Token anfragt, IST das FDC — also seine
                 # Adresse merken. Der Client schickt sein IDENT dann dorthin
                 # (unicast) und bleibt auch nach VLAN-Wechsel oder DHCP sichtbar,

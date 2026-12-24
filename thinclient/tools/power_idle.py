@@ -428,7 +428,7 @@ def einmal(lauscher: Optional[BeaconLauscher], cfg: dict,
     # kommt zwischen VLANs nie an, der FDC ist aber offen).
     beacon_ts = getattr(lauscher, "letzter", None)
     try:
-        quasi = float(Path(HERZSCHLAG_DATEI).read_text(encoding="utf-8").strip())
+        quasi = float(Path(HERZSCHLAG_DATEI).read_text(encoding="utf-8").split()[0])
     except (OSError, ValueError):
         quasi = None
     if quasi is not None:

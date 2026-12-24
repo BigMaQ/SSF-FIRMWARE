@@ -1842,16 +1842,20 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
     # obwohl FDC offen").  Der Agent schreibt bei jeder Anfrage des FDC einen
     # Herzschlag — der ist die verlaessliche Quelle.
     kontakt = None
+    kontakt_von = ""
     try:
-        roh = Path("/tmp/fdc-heartbeat").read_text(encoding="utf-8").strip()
-        kontakt = max(0.0, time.time() - float(roh))
-    except (OSError, ValueError):
+        felder = Path("/tmp/fdc-heartbeat").read_text(encoding="utf-8").split()
+        kontakt = max(0.0, time.time() - float(felder[0]))
+        kontakt_von = felder[1] if len(felder) > 1 else ""
+    except (OSError, ValueError, IndexError):
         kontakt = None
     if kontakt is None:
         rein("Sim/FDC", "ol_contact", "FDC-Kontakt (Agent)", "—", "warn")
     else:
-        rein("Sim/FDC", "ol_contact", "FDC-Kontakt (Agent)",
-             f"{int(kontakt)} {_ol('ol_seconds', 's')}",
+        wert = f"{int(kontakt)} {_ol('ol_seconds', 's')}"
+        if kontakt_von:
+            wert += f"   von {kontakt_von}"
+        rein("Sim/FDC", "ol_contact", "FDC-Kontakt (Agent)", wert,
              "ok" if kontakt <= 60 else ("warn" if kontakt <= 600 else "fehler"))
     try:
         try:

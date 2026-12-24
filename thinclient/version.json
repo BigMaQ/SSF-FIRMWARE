@@ -1,7 +1,7 @@
 {
-  "version": "0.12.62",
+  "version": "0.12.63",
   "datum": "2026-12-24",
-  "hinweis": "Overlay-Rahmen passt sich dem Inhalt an",
+  "hinweis": "Heartbeat mit Quell-IP im Overlay",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,13 +15,13 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "8dfefb89c48f133ddbb772d0f62a06559c3416841faf70020995f7cb2713409a",
-      "bytes": 98334
+      "sha256": "669338448c4bbcf4dac7b94233007a52e33262098e94d2d5327111a2fa96c4f5",
+      "bytes": 98510
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "fec37a18ccc85ee0bd714fa5a2db375a0c3f3bca225de8b9718ba73210c9bb3a",
-      "bytes": 57662
+      "sha256": "ffda3556f41bf4b4406422b02e929973a72fc9a87c3695fdafe529fda9a6fb4d",
+      "bytes": 58102
     },
     {
       "pfad": "tools/panel_diag.py",
@@ -50,8 +50,8 @@
     },
     {
       "pfad": "tools/power_idle.py",
-      "sha256": "0265928c564b7c05ebe44e60983a13e450bb65078913aeda68197306bda0484e",
-      "bytes": 19968
+      "sha256": "d1a1b409d346869b00f06ccf81fed5cfb57baaf26005397df4dd2263ce8a1da4",
+      "bytes": 19971
     },
     {
       "pfad": "tools/os_update.py",
