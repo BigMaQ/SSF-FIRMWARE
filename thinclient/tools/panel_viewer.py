@@ -1625,8 +1625,16 @@ def netz_rate() -> tuple[float, float]:
     return _NETZ_STAND["rx_rate"], _NETZ_STAND["tx_rate"]
 
 
+def _ol(schluessel: str, ersatz: str) -> str:
+    """Overlay-Beschriftung in der Sprache des Clients (folgt dem FDC)."""
+    try:
+        return panel_lang.text(schluessel, panel_lang.sprache()) or ersatz
+    except Exception:                                   # noqa: BLE001
+        return ersatz
+
+
 def info_zeilen(fenster) -> list[str]:
-    """Inhalt des Support-Overlays (alles, was beim Helfen zaehlt)."""
+    """Inhalt des Support-Overlays — in der Sprache des Clients."""
     zeilen: list[str] = []
 
     def rein(text: str) -> None:
@@ -1634,19 +1642,20 @@ def info_zeilen(fenster) -> list[str]:
             zeilen.append(text)
 
     try:
-        rein(f"Hostname: {socket.gethostname()}")
+        rein(f"{_ol('ol_hostname', 'Hostname')}: {socket.gethostname()}")
     except Exception:                                   # noqa: BLE001
         pass
     try:
         daten = json.loads(Path("/etc/fdc/geraet.json").read_text(encoding="utf-8"))
     except Exception:                                   # noqa: BLE001
         daten = {}
-    rein(f"Name: {str((daten or {}).get('name') or '—')}")
+    rein(f"{_ol('ol_name', 'Name')}: {str((daten or {}).get('name') or '—')}")
     try:
-        rein(f"IP: {panel_selfcheck.eigene_ip() or '—'}   Netz: {panel_selfcheck.netz_live() or '—'}")
+        netz_art = panel_selfcheck.netz_live() or "—"
+        rein(f"{_ol('ol_ip', 'IP')}: {panel_selfcheck.eigene_ip() or '—'}"
+             f"   {_ol('ol_network', 'Netz')}: {netz_art}")
     except Exception:                                   # noqa: BLE001
         pass
-    # Gebundene Panels + welche gerade Bild haben
     try:
         teile = getattr(fenster, "teile", None)
         namen = list(teile.keys()) if isinstance(teile, dict) else [
@@ -1654,29 +1663,32 @@ def info_zeilen(fenster) -> list[str]:
         namen = [n for n in namen if n]
         mit_bild = [n for n in namen
                     if isinstance(teile, dict) and teile.get(n, {}).get("pixmap") is not None]
-        rein(f"Panels gebunden: {', '.join(namen) if namen else '—'}")
-        rein(f"Panels mit Bild: {len(mit_bild)}/{len(namen) if namen else 0}")
+        rein(f"{_ol('ol_panels', 'Panels gebunden')}: {', '.join(namen) if namen else '—'}")
+        rein(f"{_ol('ol_panels_image', 'Panels mit Bild')}: {len(mit_bild)}/{len(namen) if namen else 0}")
     except Exception:                                   # noqa: BLE001
         pass
     try:
         aktiv = bool(fenster._stream_aktiv()) if hasattr(fenster, "_stream_aktiv") else None
-        rein(f"Stream: {'aktiv' if aktiv else ('gestoert' if aktiv is False else 'unbekannt')}"
-             f"   Engine: {getattr(fenster, 'engine', '') or '—'}")
+        zustand = (_ol('ol_active', 'laeuft') if aktiv
+                   else (_ol('ol_broken', 'gestoert') if aktiv is False
+                         else _ol('ol_unknown', 'unbekannt')))
+        rein(f"{_ol('ol_stream', 'Bilddatenstrom')}: {zustand}"
+             f"   {_ol('ol_engine', 'Engine')}: {getattr(fenster, 'engine', '') or '—'}")
     except Exception:                                   # noqa: BLE001
         pass
     try:
-        rein(f"Version: {panel_selfcheck.paket_version()}")
+        rein(f"{_ol('ol_version', 'Version')}: {panel_selfcheck.paket_version()}")
     except Exception:                                   # noqa: BLE001
         pass
     try:
         bericht = fenster.selbstauskunft() if hasattr(fenster, "selbstauskunft") else None
         if bericht is not None:
             for schluessel, wert in getattr(bericht, "zeilen", []):
-                if schluessel in ("Connection", "Stream Active", "Build"):
-                    rein(f"{schluessel}: {wert}")
+                if schluessel == "Build":
+                    rein(f"Build: {wert}")
     except Exception:                                   # noqa: BLE001
         pass
-    # Framerate: was der Viewer gerade wirklich bekommt
+    # Bildrate: was der Viewer gerade wirklich bekommt
     try:
         fps = None
         if hasattr(fenster, "bildrate"):
@@ -1688,29 +1700,29 @@ def info_zeilen(fenster) -> list[str]:
             if fenster_fps is not None:
                 fps = len(fenster_fps) / 2.0
         if fps is not None:
-            rein(f"Framerate: {fps:.1f} fps")
+            rein(f"{_ol('ol_rate', 'Bildrate')}: {fps:.1f} fps")
     except Exception:                                   # noqa: BLE001
         pass
     try:
         rx, tx = netz_rate()
-        rein(f"Netz-Traffic: RX {rx:.0f} kB/s   TX {tx:.0f} kB/s")
+        rein(f"{_ol('ol_traffic', 'Netzverkehr (RX/TX)')}: RX {rx:.0f} kB/s   TX {tx:.0f} kB/s")
     except Exception:                                   # noqa: BLE001
         pass
     try:
-        # Bildstrom direkt: was der Viewer wirklich an Bilddaten bekommt
         bisher = int(getattr(fenster, "_bisher", 0) or 0)
         summe = float(getattr(fenster, "_kb_summe", 0.0) or 0.0)
         if bisher and summe:
             kb_bild = summe / bisher
             fps_wert = len(getattr(fenster, "_fps_fenster", []) or []) / 2.0
-            rein(f"Bildstrom: {kb_bild:.0f} kB/Bild"
+            rein(f"{_ol('ol_image_data', 'Bilddaten')}: {kb_bild:.0f} "
+                 f"{_ol('ol_per_image', 'kB/Bild')}"
                  + (f"  ->  {kb_bild * fps_wert:.0f} kB/s" if fps_wert else ""))
     except Exception:                                   # noqa: BLE001
         pass
-    rein(f"Info-Overlay bis: {time.strftime('%H:%M:%S', time.localtime(_INFO_STAND['bis']))}"
-         f" (Dauer {int(info_dauer())} s)")
+    rein(f"{_ol('ol_until', 'Overlay bis')}: "
+         f"{time.strftime('%H:%M:%S', time.localtime(_INFO_STAND['bis']))}"
+         f" ({_ol('ol_duration', 'Dauer')} {int(info_dauer())} {_ol('ol_seconds', 's')})")
     return zeilen
-
 
 def info_zeichnen(maler, fenster) -> None:
     """Overlay ueber das Bild malen — Instrumente laufen darunter weiter."""
@@ -1728,6 +1740,10 @@ def info_zeichnen(maler, fenster) -> None:
     maler.fillRect(x0, y0, breite, hoehe, QColor(8, 12, 18))
     maler.setOpacity(1.0)
     maler.setPen(QColor(90, 190, 120))
+    # Pinsel ausdruecklich leeren: nach dem Bild-Zweig stand hier manchmal noch
+    # ein gruener Pinsel -> drawRect fuellte den ganzen Kasten gruen
+    # („ab und zu komplett gruen", Befund 24.12.).
+    maler.setBrush(Qt.NoBrush)
     maler.drawRect(x0, y0, breite, hoehe)
     schrift = QFont()
     schrift.setPointSize(11)

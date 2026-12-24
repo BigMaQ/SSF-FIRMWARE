@@ -1,7 +1,7 @@
 {
-  "version": "0.12.51",
+  "version": "0.12.52",
   "datum": "2026-12-24",
-  "hinweis": "Info-Overlay: RX/TX korrigiert + Bildstrom",
+  "hinweis": "Info-Overlay: Sprache, gruener Kasten, deutsche Begriffe",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "cba825bb45dd049d245d3f31593e9b59df9211ecc62feaabd014779c0d180062",
-      "bytes": 85193
+      "sha256": "7ef47a9c445f4fc8c6a3bc3e8530a7fb9d24d2237a814340dc62702a21e52ecf",
+      "bytes": 86140
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "4674b72acda66b45370e87978be1fe2db83440acd7765e66cc741e8c2db785e8",
-      "bytes": 16467
+      "sha256": "ce4e9d4468198a802e8cf5bdb71d4e1dc8f49c8d25170b59e3b792c032c34b56",
+      "bytes": 19547
     },
     {
       "pfad": "tools/panel_selfcheck.py",
