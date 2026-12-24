@@ -1,7 +1,7 @@
 {
-  "version": "0.12.50",
+  "version": "0.12.51",
   "datum": "2026-12-24",
-  "hinweis": "Info-Overlay: STRG+I toggelt, RX/TX + fps, Auftrag ueber /tmp",
+  "hinweis": "Info-Overlay: RX/TX korrigiert + Bildstrom",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "087a061a1aca511ad6c91aa20be83e5f9e6305cf2626af6ecf7f7d561dfd675f",
-      "bytes": 84181
+      "sha256": "cba825bb45dd049d245d3f31593e9b59df9211ecc62feaabd014779c0d180062",
+      "bytes": 85193
     },
     {
       "pfad": "tools/panel_agent.py",

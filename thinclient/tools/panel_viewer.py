@@ -1581,7 +1581,7 @@ def info_auftrag_pruefen() -> bool:
     return True
 
 
-_NETZ_STAND = {"zeit": 0.0, "rx": 0, "tx": 0}
+_NETZ_STAND = {"zeit": 0.0, "rx": 0, "tx": 0, "rx_rate": 0.0, "tx_rate": 0.0}
 
 
 def netz_rate() -> tuple[float, float]:
@@ -1610,12 +1610,19 @@ def netz_rate() -> tuple[float, float]:
             continue
     jetzt = time.time()
     alt = _NETZ_STAND
-    dt = (jetzt - alt["zeit"]) if alt["zeit"] else 0.0
-    _NETZ_STAND.update(zeit=jetzt, rx=rx, tx=tx)
-    if dt <= 0.05:
+    if not alt["zeit"]:
+        _NETZ_STAND.update(zeit=jetzt, rx=rx, tx=tx)
         return 0.0, 0.0
-    return (max(0, rx - alt["rx"]) / dt / 1024.0,
-            max(0, tx - alt["tx"]) / dt / 1024.0)
+    dt = jetzt - alt["zeit"]
+    # Mehrere Fenster zeichnen im selben Takt -> der zweite Aufruf hatte dt~0
+    # und lieferte (0, 0); die Anzeige stand deshalb auf „RX 0 / TX 0"
+    # (Befund 24.12.).  Erst ab einem halben Takt neu rechnen, sonst den
+    # zuletzt gemessenen Wert zeigen.
+    if dt >= 0.5:
+        _NETZ_STAND["rx_rate"] = max(0, rx - alt["rx"]) / dt / 1024.0
+        _NETZ_STAND["tx_rate"] = max(0, tx - alt["tx"]) / dt / 1024.0
+        _NETZ_STAND.update(zeit=jetzt, rx=rx, tx=tx)
+    return _NETZ_STAND["rx_rate"], _NETZ_STAND["tx_rate"]
 
 
 def info_zeilen(fenster) -> list[str]:
@@ -1687,6 +1694,17 @@ def info_zeilen(fenster) -> list[str]:
     try:
         rx, tx = netz_rate()
         rein(f"Netz-Traffic: RX {rx:.0f} kB/s   TX {tx:.0f} kB/s")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        # Bildstrom direkt: was der Viewer wirklich an Bilddaten bekommt
+        bisher = int(getattr(fenster, "_bisher", 0) or 0)
+        summe = float(getattr(fenster, "_kb_summe", 0.0) or 0.0)
+        if bisher and summe:
+            kb_bild = summe / bisher
+            fps_wert = len(getattr(fenster, "_fps_fenster", []) or []) / 2.0
+            rein(f"Bildstrom: {kb_bild:.0f} kB/Bild"
+                 + (f"  ->  {kb_bild * fps_wert:.0f} kB/s" if fps_wert else ""))
     except Exception:                                   # noqa: BLE001
         pass
     rein(f"Info-Overlay bis: {time.strftime('%H:%M:%S', time.localtime(_INFO_STAND['bis']))}"
