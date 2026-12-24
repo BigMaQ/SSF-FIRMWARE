@@ -1,7 +1,7 @@
 {
-  "version": "0.12.81",
+  "version": "0.12.82",
   "datum": "2026-12-24",
-  "hinweis": "Powertaste: PNP0C0C bevorzugt",
+  "hinweis": "Abschiedsbildschirm-Absturz behoben",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "08ef6683f6fb0f4e8190b7b328698d0c98637afa3d99ce21dcfefc7944850350",
-      "bytes": 108663
+      "sha256": "b8abcf1c66db6140a139e1c5a93768b70863698b4ad31a1f8c28a5f81fd1fc0e",
+      "bytes": 108656
     },
     {
       "pfad": "tools/panel_agent.py",

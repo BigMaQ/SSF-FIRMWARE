@@ -2265,7 +2265,7 @@ class AbschiedFenster(QWidget):
         maler.setPen(QColor(240, 244, 250))
         titel = _ABSCHIED["text"]
         maler.drawText(self.rect(), Qt.AlignCenter,
-                       titel + "." * _ABSCHIED["punkte"])
+                       titel + "." * self._punkte)
         klein = QFont()
         klein.setPointSize(max(12, int(hoch / 46)))
         maler.setFont(klein)
