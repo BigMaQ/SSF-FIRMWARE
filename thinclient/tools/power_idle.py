@@ -367,6 +367,8 @@ def abschalt_sperre(state_pfad: str = WLAN_STATE,
 # ------------------------------------------------------------------------- Ablauf
 #: Nach so vielen Sekunden ohne Abschaltung wird der harte Weg genommen.
 NOTNAGEL_SEK = 45.0
+#: So lange steht der Abschiedsbildschirm, bevor abgeschaltet wird.
+ABSCHIED_SEK = 5.0
 
 
 def _notnagel(befehl: str, warten: float) -> None:
@@ -461,6 +463,15 @@ def einmal(lauscher: Optional[BeaconLauscher], cfg: dict,
             zustand_schreiben(ergebnis)
             return ergebnis
         zustand_schreiben(ergebnis)
+        # Abschiedsbildschirm ankuendigen und ihn ABSCHIED_SEK stehen lassen
+        # (der Viewer zeigt ihn in dieser Zeit im Vollbild).
+        try:
+            Path("/tmp/fdc-shutdown.json").write_text(
+                json.dumps({"aktion": "poweroff", "grund": "auto", "zeit": time.time()}),
+                encoding="utf-8")
+            time.sleep(ABSCHIED_SEK)
+        except OSError:
+            pass
         ausschalten("poweroff")
     else:
         zustand_schreiben(ergebnis)

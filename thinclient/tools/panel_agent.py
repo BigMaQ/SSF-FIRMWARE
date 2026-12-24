@@ -37,6 +37,8 @@ from typing import Optional
 VERSION = "1.0.0"
 #: Solange diese Datei existiert, laeuft die Einrichtung (apt) — Neustart gesperrt.
 FIRSTBOOT_MARKER = "/var/lib/fdc/.firstboot-laeuft"
+#: So lange steht der Abschiedsbildschirm (Viewer zeigt ihn im Vollbild).
+ABSCHIED_SEK = 5.0
 STANDARD_LAYOUT = "/etc/fdc/panels.json"
 #: Geraete-Identitaet: Name + Zuordnung "Monitor 1/2 -> bis zu 2 Panels".
 STANDARD_GERAET = "/etc/fdc/geraet.json"
@@ -515,7 +517,17 @@ class System:
         cfg = power_idle.config_schreiben(daten)
         return {"config": cfg, "zustand": power_idle.zustand_lesen()}
 
-    def power_aktion(self, aktion: str) -> tuple[bool, str]:
+    def abschied_ankuendigen(self, aktion: str, grund: str = "fdc") -> None:
+        """Abschiedsbildschirm ankuendigen und ihn ABSCHIED_SEK stehen lassen."""
+        try:
+            Path("/tmp/fdc-shutdown.json").write_text(
+                json.dumps({"aktion": aktion, "grund": grund, "zeit": time.time()}),
+                encoding="utf-8")
+            time.sleep(ABSCHIED_SEK)
+        except OSError:
+            pass
+
+    def power_aktion(self, aktion: str, grund: str = "fdc") -> tuple[bool, str]:
         """Reboot oder Herunterfahren — **abgekoppelt** gestartet.
 
         Wartet der Agent auf ``systemctl``, ist die Antwort weg, sobald das
@@ -556,6 +568,7 @@ class System:
                 rc, aus = 1, f"{type(exc).__name__}: {exc}"
             if rc == 0:
                 return True, f"{befehl} ausgeloest" + (" (--no-block)" if schalter else "")
+        self.abschied_ankuendigen(befehl, grund)
         ersatz = self._praefix + ["/usr/bin/systemd-run",
                                   f"--unit=fdc-{befehl}", "--collect",
                                   "--on-active=1", "/usr/bin/systemctl", befehl]
@@ -581,6 +594,7 @@ class System:
         if zustand.get("laeuft"):
             return True, "OS-Update laeuft bereits", zustand
         os_update.zustand_schreiben({"laeuft": True, "start": time.time()})
+        self.abschied_ankuendigen("reboot", "os")
         befehl = self._praefix + ["/usr/bin/systemd-run", "--unit=fdc-os-install",
                                   "--collect", "--description=FDC OS-Update",
                                   sys.executable, "/opt/fdc/tools/os_update.py",
@@ -1123,7 +1137,8 @@ def baue_handler(system: System, token: str, startzeit: float):
                 except (ValueError, json.JSONDecodeError) as exc:
                     return self._fehler(400, str(exc))
                 aktion = str((daten or {}).get("aktion") or "").strip()
-                ok, meldung = system.power_aktion(aktion)
+                grund = str((daten or {}).get("grund") or "fdc").strip().lower()
+                ok, meldung = system.power_aktion(aktion, grund)
                 return self._antwort(200 if ok else 400,
                                      {"ok": ok, "meldung": meldung, "aktion": aktion})
             if pfad == "/powertaste":

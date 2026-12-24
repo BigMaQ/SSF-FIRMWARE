@@ -2120,6 +2120,7 @@ def info_takt(fenster) -> None:
     takt = QTimer(fenster)
 
     def tick() -> None:
+        abschied_pruefen()
         neu = info_auftrag_pruefen()
         if neu or info_overlay_aktiv() or getattr(fenster, "_diag_sichtbar", False):
             fenster.update()
@@ -2192,3 +2193,103 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# ------------------------------------------------------- Abschiedsbildschirm
+# „Windows wird heruntergefahren"-Bildschirm: Vollbild, schwarz, Titel +
+# Grund.  Der Agent legt vor dem Abschalten /tmp/fdc-shutdown.json ab; der
+# Viewer zeigt das Bild sofort und der Agent wartet ABSCHIED_SEK, bevor er
+# wirklich abschaltet.
+ABSCHIED_DATEI = Path("/tmp/fdc-shutdown.json")
+ABSCHIED_SEK = 5.0
+_ABSCHIED = {"gesehen": 0.0, "fenster": [], "text": "", "grund": "", "stand": 0}
+
+
+class AbschiedFenster(QWidget):
+    """Vollbild-Hinweis beim Herunterfahren / Neustart."""
+
+    def __init__(self, schirm) -> None:
+        super().__init__(None)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        try:
+            self.setGeometry(schirm.geometry())
+        except Exception:                                   # noqa: BLE001
+            pass
+        self._punkte = 0
+        self._takt = QTimer(self)
+        self._takt.timeout.connect(self._weiterdrehen)
+        self._takt.start(400)
+
+    def _weiterdrehen(self) -> None:
+        self._punkte = (self._punkte + 1) % 4
+        self.update()
+
+    def zeichnen(self, maler) -> None:
+        from PySide6.QtGui import QColor, QFont
+
+        maler.fillRect(self.rect(), QColor(0, 0, 0))
+        breit, hoch = self.width(), self.height()
+        titel_schrift = QFont()
+        titel_schrift.setPointSize(max(28, int(hoch / 16)))
+        maler.setFont(titel_schrift)
+        maler.setPen(QColor(240, 244, 250))
+        titel = _ABSCHIED["text"]
+        maler.drawText(self.rect(), Qt.AlignCenter,
+                       titel + "." * _ABSCHIED["punkte"])
+        klein = QFont()
+        klein.setPointSize(max(12, int(hoch / 46)))
+        maler.setFont(klein)
+        maler.setPen(QColor(150, 165, 180))
+        grund = _ABSCHIED["grund"]
+        unten = QRectF(0, hoch * 0.62, breit, hoch * 0.12)
+        maler.drawText(unten, Qt.AlignCenter,
+                       f"{_ol('sd_reason', 'Grund')}: {grund}   •   "
+                       f"{_ol('sd_dont', 'Bitte nicht ausschalten')}")
+
+    def paintEvent(self, _ereignis) -> None:                # noqa: N802
+        from PySide6.QtGui import QPainter
+
+        maler = QPainter(self)
+        self.zeichnen(maler)
+        maler.end()
+
+
+def abschied_text(aktion: str) -> str:
+    if str(aktion).lower() in ("reboot", "neustart"):
+        return _ol("sd_reboot", "Wird neu gestartet")
+    return _ol("sd_shutdown", "Wird heruntergefahren")
+
+
+def abschied_grund(grund: str) -> str:
+    tabelle = {
+        "fdc": _ol("sd_by_fdc", "Auftrag vom FDC"),
+        "knopf": _ol("sd_by_button", "Power-Knopf"),
+        "auto": _ol("sd_by_auto", "Auto-Abschaltung"),
+        "os": _ol("sd_by_os", "OS-Update"),
+    }
+    return tabelle.get(str(grund).lower(), _ol("sd_by_unknown", "Unbekannt"))
+
+
+def abschied_pruefen() -> bool:
+    """Auftrag vom Agenten lesen und das Vollbild zeigen (True = neu)."""
+    try:
+        daten = json.loads(ABSCHIED_DATEI.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(daten, dict):
+        return False
+    try:
+        zeit = float(daten.get("zeit") or 0.0)
+    except (TypeError, ValueError):
+        return False
+    if zeit <= _ABSCHIED["gesehen"]:
+        return False
+    _ABSCHIED["gesehen"] = zeit
+    _ABSCHIED["text"] = abschied_text(str(daten.get("aktion") or "poweroff"))
+    _ABSCHIED["grund"] = abschied_grund(str(daten.get("grund") or ""))
+    from PySide6.QtGui import QGuiApplication
+    for schirm in QGuiApplication.screens():
+        fenster = AbschiedFenster(schirm)
+        fenster.showFullScreen()
+        fenster.raise_()
+        _ABSCHIED["fenster"].append(fenster)
+    return True

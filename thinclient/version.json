@@ -1,7 +1,7 @@
 {
-  "version": "0.12.74",
+  "version": "0.12.75",
   "datum": "2026-12-24",
-  "hinweis": "poweroff: sudoers-kompatibel",
+  "hinweis": "Abschiedsbildschirm beim Herunterfahren/Neustart",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,13 +15,13 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "fef49bbfb9a418bd63386fc1c8a13e2ba661e6a1c6f0141d9d3cca909bc4f888",
-      "bytes": 101079
+      "sha256": "5f3c6babc5cd6c7c13a35ecd6d9c48700af96f961f0fc5c0cb1377843026aef1",
+      "bytes": 104819
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "a70d0381f5fe4216ed0885b2ca2a2860e51a46823f02fc301286804909abcf77",
-      "bytes": 63338
+      "sha256": "5c817757c5aafd03ae596b5a615301948913a7c0b61d6039b46c7f17a8274a00",
+      "bytes": 64063
     },
     {
       "pfad": "tools/panel_diag.py",
@@ -50,8 +50,8 @@
     },
     {
       "pfad": "tools/power_idle.py",
-      "sha256": "d1a1b409d346869b00f06ccf81fed5cfb57baaf26005397df4dd2263ce8a1da4",
-      "bytes": 19971
+      "sha256": "203b3f88bbf51d39d67e56bd1417847cb2a6aa045afeb30f6b3332ee04cdd162",
+      "bytes": 20466
     },
     {
       "pfad": "tools/os_update.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "c75731a274b2a1394b0aa4125cc436d668941e6067d9e67d3470f2d72a688269",
-      "bytes": 23636
+      "sha256": "5471d5e61bb9fcd4784037b1b4b424db9301e19020b689572f6ec1a7bbc06fb2",
+      "bytes": 25197
     },
     {
       "pfad": "tools/panel_selfcheck.py",
