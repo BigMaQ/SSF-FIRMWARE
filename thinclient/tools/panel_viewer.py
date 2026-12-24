@@ -1785,7 +1785,7 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
         zusatz = ""
         if not auto_an:
             # Auto-Off ist aus: kein Countdown, nur ein rotes OFF.
-            rein("System", "ol_poweroff", "Power Off",
+            rein("System", "ol_poweroff", "Auto Power-Off",
                  _ol("ol_off", "aus").upper(), "fehler")
         if auto_an:
             try:
@@ -1807,7 +1807,7 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
             letzte = max(stempel) if stempel else None
             rest = frist - (time.time() - letzte) if letzte else frist
             if rest <= 0:
-                rein("System", "ol_poweroff", "Power Off",
+                rein("System", "ol_poweroff", "Auto Power-Off",
                      _ol("ol_triggered", "Triggered"), "fehler")
             else:
                 sekunden = int(rest)
@@ -1818,7 +1818,7 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
                 # Farbe des laufenden Timers: ueber 30 min gruen, bis 10 min
                 # gelb, darunter rot (Vorgabe 24.12.).
                 farbe = "ok" if rest > 1800 else ("warn" if rest > 600 else "fehler")
-                rein("System", "ol_poweroff", "Power Off", text, farbe)
+                rein("System", "ol_poweroff", "Auto Power-Off", text, farbe)
     except Exception:                                       # noqa: BLE001
         pass
 
