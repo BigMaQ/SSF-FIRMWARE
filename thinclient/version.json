@@ -1,7 +1,7 @@
 {
-  "version": "0.12.49",
+  "version": "0.12.50",
   "datum": "2026-12-24",
-  "hinweis": "WLAN-Status (verbundenes Netz + SSID) statt Setup-AP",
+  "hinweis": "Info-Overlay: STRG+I toggelt, RX/TX + fps, Auftrag ueber /tmp",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,13 +15,13 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "9eb0f2e5960f609e9bcdbd0a3b1d14ee609c1c4ca0c9be343fb892f4bcd0c34f",
-      "bytes": 81553
+      "sha256": "087a061a1aca511ad6c91aa20be83e5f9e6305cf2626af6ecf7f7d561dfd675f",
+      "bytes": 84181
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "645377dcf91aa007e2f78549121d297cf86b2fbfb42042db844d41f3ecbf7a8a",
-      "bytes": 55764
+      "sha256": "4b6becb25c10014e56d69f3d3856ae313825b169844bcc993351fd19d8a73922",
+      "bytes": 56366
     },
     {
       "pfad": "tools/panel_diag.py",

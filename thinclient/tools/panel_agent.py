@@ -654,17 +654,34 @@ INFO_AUFTRAG_DATEI = Path("/run/fdc/info.json")
 INFO_DAUER_DATEI = Path("/etc/fdc/info_overlay.json")
 
 
+#: Moegliche Ablageorte fuer den Auftrag — der Agent laeuft als ssf, /run/fdc
+#: gehoert root (erster Versuch schlug fehl: „Auftrag konnte nicht geschrieben
+#: werden", am Client kam nichts an).  /tmp kann jeder, und es ist nur ein
+#: kurzlebiger Auftrag.
+INFO_AUFTRAG_PFADE = (Path("/tmp/fdc-info.json"), Path("/run/fdc/info.json"))
+
+
 def _info_auftrag_schreiben(dauer: float = 120.0,
                             auftrag: Optional[Path] = None,
                             dauer_datei: Optional[Path] = None) -> bool:
     """Auftrag „Overlay zeigen" ablegen und die Dauer merken."""
-    ziel = Path(auftrag) if auftrag is not None else INFO_AUFTRAG_DATEI
     dauer_zp = Path(dauer_datei) if dauer_datei is not None else INFO_DAUER_DATEI
-    try:
-        ziel.parent.mkdir(parents=True, exist_ok=True)
-        ziel.write_text(json.dumps({"zeit": time.time(), "dauer": float(dauer)}),
-                        encoding="utf-8")
-    except OSError:
+    inhalt = json.dumps({"zeit": time.time(), "dauer": float(dauer)})
+    ziele = [Path(auftrag)] if auftrag is not None else list(INFO_AUFTRAG_PFADE)
+    geschrieben = False
+    for ziel in ziele:
+        try:
+            ziel.parent.mkdir(parents=True, exist_ok=True)
+            ziel.write_text(inhalt, encoding="utf-8")
+            try:
+                ziel.chmod(0o644)
+            except OSError:
+                pass
+            geschrieben = True
+            break
+        except OSError:
+            continue
+    if not geschrieben:
         return False
     try:
         dauer_zp.parent.mkdir(parents=True, exist_ok=True)

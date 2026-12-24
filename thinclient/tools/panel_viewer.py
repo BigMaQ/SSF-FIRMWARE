@@ -414,8 +414,8 @@ class PanelFenster(DiagFensterMixin, QWidget):
         sichtbare Ausschnitt stimmt.
         """
         if ereignis.key() == Qt.Key_I and bool(ereignis.modifiers() & Qt.ControlModifier):
-            # STRG+I: Support-Overlay einblenden (Vorgabe 24.12.)
-            info_overlay_an()
+            # STRG+I schaltet das Support-Overlay um (ein/aus).
+            info_overlay_toggle()
             self.update()
             return
         if ereignis.key() == Qt.Key_F9:
@@ -691,8 +691,8 @@ class CanvasFenster(DiagFensterMixin, QWidget):
     def keyPressEvent(self, ereignis) -> None:         # noqa: N802 (Qt-Name)
         """F9 blendet die Ausrichthilfen ein/aus (siehe PanelFenster)."""
         if ereignis.key() == Qt.Key_I and bool(ereignis.modifiers() & Qt.ControlModifier):
-            # STRG+I: Support-Overlay einblenden (Vorgabe 24.12.)
-            info_overlay_an()
+            # STRG+I schaltet das Support-Overlay um (ein/aus).
+            info_overlay_toggle()
             self.update()
             return
         if ereignis.key() == Qt.Key_F9:
@@ -1506,7 +1506,9 @@ def blanking_abschalten() -> None:
 # ------------------------------------------------------------------ Info-Overlay
 # Support-Overlay (STRG+I am Geraet oder Auftrag vom FDC ueber POST /info).
 # Es wird UEBER das laufende Bild gemalt — die Instrumente rendern weiter.
-INFO_AUFTRAG_DATEI = Path("/run/fdc/info.json")
+INFO_AUFTRAG_DATEI = Path("/tmp/fdc-info.json")
+#: der Agent probiert beide — hier werden auch beide gelesen
+INFO_AUFTRAG_PFADE = (Path("/tmp/fdc-info.json"), Path("/run/fdc/info.json"))
 INFO_DAUER_DATEI = Path("/etc/fdc/info_overlay.json")
 INFO_DAUER_STANDARD = 120.0
 _INFO_STAND = {"bis": 0.0, "gesehen": 0.0}
@@ -1540,16 +1542,31 @@ def info_overlay_aus() -> None:
     _INFO_STAND["bis"] = 0.0
 
 
+def info_overlay_toggle(sekunden: Optional[float] = None) -> bool:
+    """STRG+I schaltet um: an -> aus -> an (Vorgabe 24.12.)."""
+    if info_overlay_aktiv():
+        info_overlay_aus()
+        return False
+    info_overlay_an(sekunden)
+    return True
+
+
 def info_overlay_aktiv() -> bool:
     return time.time() < _INFO_STAND["bis"]
 
 
 def info_auftrag_pruefen() -> bool:
     """Auftrag vom Agenten lesen — True, wenn ein NEUER kam."""
-    try:
-        daten = json.loads(Path(INFO_AUFTRAG_DATEI).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
+    daten = None
+    for pfad in (INFO_AUFTRAG_DATEI, *INFO_AUFTRAG_PFADE):
+        try:
+            kandidat = json.loads(Path(pfad).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(kandidat, dict) and (daten is None
+                                           or float(kandidat.get("zeit") or 0)
+                                           > float(daten.get("zeit") or 0)):
+            daten = kandidat
     if not isinstance(daten, dict):
         return False
     try:
@@ -1562,6 +1579,43 @@ def info_auftrag_pruefen() -> bool:
     _INFO_STAND["gesehen"] = zeit
     info_overlay_an(dauer)
     return True
+
+
+_NETZ_STAND = {"zeit": 0.0, "rx": 0, "tx": 0}
+
+
+def netz_rate() -> tuple[float, float]:
+    """RX/TX in kB/s seit dem letzten Aufruf (aus ``/proc/net/dev``).
+
+    Fuer das Support-Overlay: ohne die Rate sieht man nicht, ob die Kiste
+    ueberhaupt Bilder bekommt (Vorgabe 24.12.).
+    """
+    try:
+        with open("/proc/net/dev", encoding="utf-8") as datei:
+            zeilen = datei.readlines()[2:]
+    except OSError:
+        return 0.0, 0.0
+    rx = tx = 0
+    for zeile in zeilen:
+        if ":" not in zeile:
+            continue
+        name, _, rest = zeile.partition(":")
+        if name.strip() in ("lo", "lo0"):
+            continue
+        felder = rest.split()
+        try:
+            rx += int(felder[0])
+            tx += int(felder[8])
+        except (IndexError, ValueError):
+            continue
+    jetzt = time.time()
+    alt = _NETZ_STAND
+    dt = (jetzt - alt["zeit"]) if alt["zeit"] else 0.0
+    _NETZ_STAND.update(zeit=jetzt, rx=rx, tx=tx)
+    if dt <= 0.05:
+        return 0.0, 0.0
+    return (max(0, rx - alt["rx"]) / dt / 1024.0,
+            max(0, tx - alt["tx"]) / dt / 1024.0)
 
 
 def info_zeilen(fenster) -> list[str]:
@@ -1613,6 +1667,26 @@ def info_zeilen(fenster) -> list[str]:
             for schluessel, wert in getattr(bericht, "zeilen", []):
                 if schluessel in ("Connection", "Stream Active", "Build"):
                     rein(f"{schluessel}: {wert}")
+    except Exception:                                   # noqa: BLE001
+        pass
+    # Framerate: was der Viewer gerade wirklich bekommt
+    try:
+        fps = None
+        if hasattr(fenster, "bildrate"):
+            teile = getattr(fenster, "teile", None) or {}
+            if teile:
+                fps = sum(float(fenster.bildrate(k)) for k in teile)
+        if fps is None:
+            fenster_fps = getattr(fenster, "_fps_fenster", None)
+            if fenster_fps is not None:
+                fps = len(fenster_fps) / 2.0
+        if fps is not None:
+            rein(f"Framerate: {fps:.1f} fps")
+    except Exception:                                   # noqa: BLE001
+        pass
+    try:
+        rx, tx = netz_rate()
+        rein(f"Netz-Traffic: RX {rx:.0f} kB/s   TX {tx:.0f} kB/s")
     except Exception:                                   # noqa: BLE001
         pass
     rein(f"Info-Overlay bis: {time.strftime('%H:%M:%S', time.localtime(_INFO_STAND['bis']))}"
