@@ -1,7 +1,7 @@
 {
-  "version": "0.12.67",
+  "version": "0.12.68",
   "datum": "2026-12-24",
-  "hinweis": "Diagnose Netzschalter (/powertaste)",
+  "hinweis": "Fix /powertaste",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "6eabf8b3fbe37db55a3c3cfe1596537066dd6824706322517f2d741e80c86dda",
-      "bytes": 60712
+      "sha256": "28ee28f9ab42a10bf3ad025b8208d083beb44a9f56faf3feb5d5c06e08487d69",
+      "bytes": 60753
     },
     {
       "pfad": "tools/panel_diag.py",

@@ -1080,7 +1080,8 @@ def baue_handler(system: System, token: str, startzeit: float):
                                      {"ok": ok, "meldung": meldung, "aktion": aktion})
             if pfad == "/powertaste":
                 # Diagnose: was passiert beim Druck auf den Netzschalter?
-                return self._antwort(200, _powertaste_zustand(self._praefix))
+                return self._antwort(200, _powertaste_zustand(
+                    getattr(system, "_praefix", None)))
             if pfad == "/info":
                 # Info-Overlay am Client anzeigen (Support, Vorgabe 24.12.).
                 # Die Dauer wird lokal auf dem Geraet abgelegt, damit auch der
