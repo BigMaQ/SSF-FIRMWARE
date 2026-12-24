@@ -1,7 +1,7 @@
 {
-  "version": "0.12.69",
+  "version": "0.12.70",
   "datum": "2026-12-24",
-  "hinweis": "Powertaste-Diagnose ohne sudo",
+  "hinweis": "Powertaste: Inhibitoren/Sitzungen",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "acd1b7b3309d79c8169f8e51cebc80d55f7e74a00437944773fbdb48083b3366",
-      "bytes": 60710
+      "sha256": "f86b89b82d4701b83a93da7c9e1432b643319606e2c85e3c2998e9c66c4248c4",
+      "bytes": 61145
     },
     {
       "pfad": "tools/panel_diag.py",
