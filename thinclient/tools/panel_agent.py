@@ -823,7 +823,18 @@ def _powertaste_zustand(praefix: Optional[list[str]] = None) -> dict:
                         logind[str(eintrag)] = logind.get(str(eintrag), "") + zeile.strip() + " | "
     except OSError:
         pass
+    dienst = _befehl(["systemctl", "is-active", "fdc-powertaste.service"], None)
+    aktiv = _befehl(["systemctl", "is-enabled", "fdc-powertaste.service"], None)
+    dropin = ""
+    try:
+        dropin = Path("/etc/systemd/logind.conf.d/50-fdc-power.conf").read_text(
+            encoding="utf-8").replace("\n", " | ")
+    except OSError as fehler:
+        dropin = f"fehlt: {type(fehler).__name__}"
     return {
+        "powertaste_dienst": f"{dienst} / {aktiv}",
+        "powertaste_skript": Path("/opt/fdc/tools/powertaste.py").exists(),
+        "dropin": dropin,
         "logind": logind,
         # Ohne sudo: loginctl/systemd-inhibit duerfen auch normale Benutzer fragen
         "logind_effective": _befehl(["sh", "-c",

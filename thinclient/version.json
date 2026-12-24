@@ -1,7 +1,7 @@
 {
-  "version": "0.12.77",
+  "version": "0.12.78",
   "datum": "2026-12-24",
-  "hinweis": "Overlay: Update-Automatik",
+  "hinweis": "Powertaste-Diagnose erweitert",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "5c817757c5aafd03ae596b5a615301948913a7c0b61d6039b46c7f17a8274a00",
-      "bytes": 64063
+      "sha256": "9d3f777475b2c3d3b9c5373b878e10b5da00bc111ce13aba589b97e96f9e0b5c",
+      "bytes": 64617
     },
     {
       "pfad": "tools/panel_diag.py",
