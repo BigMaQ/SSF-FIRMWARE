@@ -540,14 +540,28 @@ class System:
             return False, _meldung(
                 "power_update_laeuft",
                 "Update laeuft — Neustart gesperrt, bitte warten")
-        zeile = self._praefix + ["/usr/bin/systemctl", befehl]
+        # Erst direkt (--no-block, damit die Antwort nicht am Herunterfahren
+        # haengt).  Klappt das nicht (sudo-Recht fuer systemctl poweroff fehlt),
+        # geht der Weg ueber systemd-run — das darf der Agent (OTA nutzt es auch).
+        zeile = self._praefix + ["/usr/bin/systemctl", "--no-block", befehl]
+        rc, aus = "", 1
         try:
-            subprocess.Popen(zeile, stdout=subprocess.DEVNULL,
+            fertig = subprocess.run(zeile, capture_output=True, text=True, timeout=15)
+            rc, aus = fertig.returncode, (fertig.stderr or fertig.stdout or "").strip()
+        except Exception as exc:                        # noqa: BLE001
+            aus = f"{type(exc).__name__}: {exc}"
+        if rc == 0:
+            return True, f"{befehl} ausgeloest"
+        ersatz = self._praefix + ["/usr/bin/systemd-run",
+                                  f"--unit=fdc-{befehl}", "--collect",
+                                  "--on-active=1", "/usr/bin/systemctl", befehl]
+        try:
+            subprocess.Popen(ersatz, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                              close_fds=True, start_new_session=True)
         except OSError as exc:
-            return False, f"{type(exc).__name__}: {exc}"
-        return True, f"{befehl} ausgeloest"
+            return False, f"{type(exc).__name__}: {exc} (direkt: {aus})"
+        return True, f"{befehl} ueber systemd-run ausgeloest ({aus or 'rc=' + str(rc)})"
 
     # -- OS-Aktualisierungen ----------------------------------------------
     def os_zustand(self) -> dict:

@@ -1,7 +1,7 @@
 {
-  "version": "0.12.72",
+  "version": "0.12.73",
   "datum": "2026-12-24",
-  "hinweis": "Verwaister firstboot-Marker blockiert kein Herunterfahren mehr",
+  "hinweis": "poweroff auch ohne sudo-Recht (systemd-run)",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -20,8 +20,8 @@
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "4fd23c9f7b00fdc287deb0095c1b5b3ffd2f76669c6527937059517b45da9e93",
-      "bytes": 62087
+      "sha256": "943b15df11afeee62ad2a78cbf21cf226fd14941ee93bffd7308c0292355c856",
+      "bytes": 63016
     },
     {
       "pfad": "tools/panel_diag.py",
