@@ -1,7 +1,7 @@
 {
-  "version": "0.12.61",
+  "version": "0.12.62",
   "datum": "2026-12-24",
-  "hinweis": "Overlay: Subnetz, CPU, Bildluecken, Statusgruppe",
+  "hinweis": "Overlay-Rahmen passt sich dem Inhalt an",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "f9e9bede35852876e1a3dffc6107bb04e68dbb9deae0a51e8c47cb3a1dc56f31",
-      "bytes": 97999
+      "sha256": "8dfefb89c48f133ddbb772d0f62a06559c3416841faf70020995f7cb2713409a",
+      "bytes": 98334
     },
     {
       "pfad": "tools/panel_agent.py",

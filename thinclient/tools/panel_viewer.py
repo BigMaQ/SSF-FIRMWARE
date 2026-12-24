@@ -1994,7 +1994,27 @@ def info_zeichnen(maler, fenster) -> None:
     x0 = int(fenster.width() * 0.03)
     y0 = int(fenster.height() * 0.04)
 
+    # Schrift zuerst setzen und die Breite VOR dem Zeichnen bestimmen — der
+    # Rahmen muss zum Inhalt passen (lange Werte wie der Subnetz-Vergleich
+    # liefen sonst hinaus, Befund 24.12.).
+    schrift = QFont()
+    schrift.setPointSize(10)
     maler.save()
+    maler.setFont(schrift)
+    breit_beschriftung = 200
+    breit_wert = 320
+    try:
+        masse = maler.fontMetrics()
+        breit_beschriftung = max((masse.horizontalAdvance(b) for _g, b, _w, _z in eintraege),
+                                 default=0)
+        breit_wert = max((masse.horizontalAdvance(w) for _g, _b, w, _z in eintraege),
+                         default=0)
+        noetig = 16 + breit_beschriftung + 26 + breit_wert + 16
+        breite = min(max(breite, int(noetig)), max(300, fenster.width() - 2 * x0))
+    except Exception:                                   # noqa: BLE001
+        pass
+    werte_breite = min(max(int(breit_beschriftung + 26), 190), max(200, breite - 150))
+
     maler.setOpacity(0.84)
     maler.setBrush(QColor(8, 12, 18))
     maler.setPen(Qt.NoPen)
@@ -2004,19 +2024,7 @@ def info_zeichnen(maler, fenster) -> None:
     maler.setBrush(Qt.NoBrush)
     maler.drawRect(x0, y0, breite, hoehe)
 
-    schrift = QFont()
-    schrift.setPointSize(10)
-    maler.setFont(schrift)
-    # Wertspalte: so breit wie das breiteste Label + Luft, damit lange Labels
-    # („Netzverkehr (RX/TX)") nicht in ihre Werte laufen (Befund 24.12.).
-    try:
-        masse = maler.fontMetrics()
-        breitestes = max((masse.horizontalAdvance(b) for _g, b, _w, _z in eintraege),
-                         default=200)
-        werte_breite = int(breitestes + 26)
-    except Exception:                                   # noqa: BLE001
-        werte_breite = 240
-    werte_breite = min(max(werte_breite, 190), max(200, breite - 150))
+
     y = y0 + 22
     letzte_gruppe = None
     for gruppe, beschriftung, wert, zustand in eintraege:
