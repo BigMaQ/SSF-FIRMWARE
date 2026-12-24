@@ -1,7 +1,7 @@
 {
-  "version": "0.12.57",
+  "version": "0.12.58",
   "datum": "2026-12-24",
-  "hinweis": "Overlay: FDC-Adresse + Beacon, Wertspalte weiter rechts",
+  "hinweis": "Overlay-Timeout als Countdown mm:ss",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,8 +15,8 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "95b92abaea9992057ae73c46d055a9c7b45f937de2ab3b28c982fd1ccc488c77",
-      "bytes": 93371
+      "sha256": "732506f321370aba87634e6356bcf1dfe902e9b5323d562a4d5e6014de26ff8b",
+      "bytes": 93358
     },
     {
       "pfad": "tools/panel_agent.py",
@@ -60,8 +60,8 @@
     },
     {
       "pfad": "tools/panel_lang.py",
-      "sha256": "417ee987c7a1f115a8debe79a5e3ff4161b4d0f03448b56ff98a42ff927178d3",
-      "bytes": 21581
+      "sha256": "a0e7f3990a3e973f543cb4393bfb686c67491450e55a9cbacc342336928b95e9",
+      "bytes": 21608
     },
     {
       "pfad": "tools/panel_selfcheck.py",

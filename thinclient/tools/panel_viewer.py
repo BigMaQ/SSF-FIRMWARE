@@ -1858,9 +1858,10 @@ def info_eintraege(fenster) -> list[tuple[str, str, str, str]]:
             rein("Performance", "ol_image_data", "Bilddaten", text)
     except Exception:                                   # noqa: BLE001
         pass
-    rein("Performance", "ol_until", "Overlay bis",
-         f"{time.strftime('%H:%M:%S', time.localtime(_INFO_STAND['bis']))}"
-         f"  ({_ol('ol_duration', 'Dauer')} {int(info_dauer())} {_ol('ol_seconds', 's')})")
+    rest = max(0.0, _INFO_STAND["bis"] - time.time())
+    rein("Performance", "ol_until", "Overlay-Timeout",
+         f"{int(rest) // 60:02d}:{int(rest) % 60:02d}",
+         "warn" if rest <= 10 else "ok")
     return eintraege
 
 
