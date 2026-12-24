@@ -1,7 +1,7 @@
 {
-  "version": "0.12.80",
+  "version": "0.12.81",
   "datum": "2026-12-24",
-  "hinweis": "Powertaste-Dienst + Unit jetzt im Paket, Abschied auch beim FDC-Shutdown",
+  "hinweis": "Powertaste: PNP0C0C bevorzugt",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -105,8 +105,8 @@
     },
     {
       "pfad": "tools/powertaste.py",
-      "sha256": "0dc1671b8b8cb4fb71457c2124f258f7c76a6ceb532099d84215fb43b6553c06",
-      "bytes": 6758
+      "sha256": "43eff45ba362fd3741c9f70a7f27fe1c21a3906c4e03bac2192ed4d6c524b737",
+      "bytes": 7122
     },
     {
       "pfad": "units/fdc-powertaste.service",

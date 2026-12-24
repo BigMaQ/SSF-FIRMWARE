@@ -68,15 +68,24 @@ def power_event_pfad(devices: Path = Path("/proc/bus/input/devices")) -> str:
         text = devices.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+    # Zwei Kandidaten auf dem Wyse: PNP0C0C (echter ACPI-Knopf, feuert beim
+    # Druecken) und LNXPWRBN (Kernel-Notknopf).  PNP0C0C bevorzugen.
+    treffer = []
     for block in text.split("\n\n"):
         if "Power Button" not in block:
             continue
+        pfad = ""
         for zeile in block.splitlines():
             if zeile.startswith("H: Handlers="):
                 for feld in zeile.split("=", 1)[1].split():
                     if feld.startswith("event"):
-                        return f"/dev/input/{feld}"
-    return ""
+                        pfad = f"/dev/input/{feld}"
+        if pfad:
+            treffer.append(("PNP0C0C" in block, pfad))
+    for bevorzugt, pfad in treffer:
+        if bevorzugt:
+            return pfad
+    return treffer[0][1] if treffer else ""
 
 
 # ----------------------------------------------------------------- Gruende
