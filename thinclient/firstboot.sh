@@ -28,6 +28,14 @@ if [ -e "$MARKER" ]; then
 fi
 
 echo "=== $(date '+%F %T') FDC-Client: erster Start ==="
+
+# Lebenszeichen an den FCC: der Installer hat 90 % gemeldet („Offline-Teil
+# fertig"), jetzt laeuft der erste Start (apt, git, xorg — das dauert Minuten).
+# Ohne diese Zeile steht im FCC nur „90 %" und es sieht aus, als haenge es.
+if [ -s /etc/fdc/fcc-url ]; then
+    curl -fsS --max-time 5 "$(cat /etc/fdc/fcc-url)/progress?step=log&text=firstboot+laeuft" \
+        >/dev/null 2>&1 || true
+fi
 export DEBIAN_FRONTEND=noninteractive
 APT="apt-get -y -qq -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef"
 
@@ -449,20 +457,64 @@ fdc_neustart() {
 schritt "Abschluss"
 # Rueckmeldung an den FCC: Betankung fertig (100 %). Die Adresse legt der
 # Installer in /etc/fdc/fcc-url ab (@SERVER@ aus dem Preseed).
-if [ -s /etc/fdc/fcc-url ]; then
-    FCC_URL="$(cat /etc/fdc/fcc-url)"
-    # Mit Wiederholung: der eine Versuch ging am 20.12. still unter, danach stand
-    # der FCC dauerhaft auf 90 % obwohl die Kiste fertig war.
+# Der Bericht kann nur ankommen, solange der FCC sein Netzboot-Fenster offen
+# hat.  Klappt es jetzt nicht (Dialog zu, FCC aus), bleibt ein Dienst zurueck,
+# der es bei jedem weiteren Start erneut versucht — sonst steht die Maschine im
+# FCC dauerhaft auf 90 %, obwohl sie laeuft (Befund 25.12.).
+melde_fertig() {
+    URL="$1"
     i=0
     while [ $i -lt 5 ]; do
         i=$((i + 1))
-        if curl -fsS --max-time 8 "$FCC_URL/progress?step=fertig" >/dev/null 2>&1; then
-            echo "  Rueckmeldung fertig an $FCC_URL abgesetzt (Versuch $i)"
-            break
+        if curl -fsS --max-time 8 "$URL/progress?step=fertig" >/dev/null 2>&1; then
+            echo "  Rueckmeldung fertig an $URL abgesetzt (Versuch $i)"
+            return 0
         fi
         echo "  Rueckmeldung fertig fehlgeschlagen (Versuch $i) — nochmal"
         sleep 3
     done
+    return 1
+}
+
+melde_nachtrag_einrichten() {
+    mkdir -p /etc/fdc
+    cat > /usr/local/sbin/fdc-melden.sh <<'SKRIPT'
+#!/bin/sh
+# Holt die Betankungs-Rueckmeldung nach, sobald der FCC wieder zuhoert.
+URL="$(cat /etc/fdc/fcc-url 2>/dev/null)"
+[ -n "$URL" ] || exit 0
+if curl -fsS --max-time 8 "$URL/progress?step=fertig" >/dev/null 2>&1; then
+    echo "$(date '+%F %T') Nachtrag: Betankung fertig gemeldet"
+    systemctl disable fdc-melden.service >/dev/null 2>&1
+    rm -f /etc/systemd/system/fdc-melden.service /usr/local/sbin/fdc-melden.sh
+    systemctl daemon-reload >/dev/null 2>&1
+fi
+SKRIPT
+    chmod 0755 /usr/local/sbin/fdc-melden.sh
+    cat > /etc/systemd/system/fdc-melden.service <<'UNIT'
+[Unit]
+Description=FDC Betankung: Rueckmeldung nachholen
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fdc-melden.sh
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload >/dev/null 2>&1
+    systemctl enable fdc-melden.service >/dev/null 2>&1
+    systemctl start fdc-melden.service >/dev/null 2>&1
+    echo "  Nachtrag: fdc-melden.service versucht die Rueckmeldung beim naechsten Start erneut"
+}
+
+if [ -s /etc/fdc/fcc-url ]; then
+    FCC_URL="$(cat /etc/fdc/fcc-url)"
+    if ! melde_fertig "$FCC_URL"; then
+        melde_nachtrag_einrichten
+    fi
 fi
 
 touch "$MARKER"

@@ -39,6 +39,43 @@ VERSION = "1.0.0"
 FIRSTBOOT_MARKER = "/var/lib/fdc/.firstboot-laeuft"
 #: So lange steht der Abschiedsbildschirm (Viewer zeigt ihn im Vollbild).
 ABSCHIED_SEK = 5.0
+
+#: Der Viewer schreibt seine Bildrate jede Sekunde hierher (siehe
+#: panel_viewer.fps_takt).  Der Agent legt sie in /status ab, damit der FDC in
+#: der Client-Zeile eine GEMESSENE Rate zeigen kann — bisher gab es nur die
+#: Abo-Rate aus dem Layout, und die luegt, sobald die Engine huepft.
+STROM_DATEI = Path("/tmp/fdc-stream.json")
+
+
+def strom_stand() -> dict:
+    """Bildrate des Viewers aus /tmp/fdc-stream.json.
+
+    Aelter als 5 s heisst: der Viewer liefert nicht mehr — dann ist die Rate 0
+    und nicht die zuletzt gemessene Zahl.
+    """
+    leer = {"fps": 0.0, "panels": {}, "alter_s": None}
+    try:
+        daten = json.loads(STROM_DATEI.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return leer
+    if not isinstance(daten, dict):
+        return leer
+    try:
+        fps = float(daten.get("fps") or 0.0)
+    except (TypeError, ValueError):
+        fps = 0.0
+    panels = daten.get("panels") if isinstance(daten.get("panels"), dict) else {}
+    alter = None
+    try:
+        zeit = float(daten.get("fps_zeit") or 0.0)
+        if zeit:
+            alter = round(max(0.0, time.time() - zeit), 1)
+    except (TypeError, ValueError):
+        alter = None
+    if alter is not None and alter > 5.0:
+        fps = 0.0
+        panels = {}
+    return {"fps": round(fps, 1), "panels": panels, "alter_s": alter}
 STANDARD_LAYOUT = "/etc/fdc/panels.json"
 #: Geraete-Identitaet: Name + Zuordnung "Monitor 1/2 -> bis zu 2 Panels".
 STANDARD_GERAET = "/etc/fdc/geraet.json"
@@ -512,6 +549,10 @@ class System:
         """Konfiguration und Zustand des Auto-Power-off."""
         return {"config": power_idle.config_lesen(),
                 "zustand": power_idle.zustand_lesen()}
+
+    def fps_lesen(self) -> dict:
+        """Gemessene Bildrate des Viewers (leer, wenn er nicht laeuft)."""
+        return strom_stand()
 
     def power_schreiben(self, daten: dict) -> dict:
         cfg = power_idle.config_schreiben(daten)
@@ -993,6 +1034,12 @@ def baue_handler(system: System, token: str, startzeit: float):
                     "ota": system.ota_zustand(),
                     # Energie + OS-Stand: das FDC zeigt beides im Client-Fenster
                     "power": system.power_lesen(),
+                    # Bildrate, die der Viewer WIRKLICH anzeigt (er schreibt sie
+                    # jede Sekunde nach /tmp/fdc-stream.json).  Ohne das Feld
+                    # kannte der FDC nur die Abo-Rate aus dem Layout.
+                    "fps": system.fps_lesen().get("fps", 0.0),
+                    "fps_panels": system.fps_lesen().get("panels", {}),
+                    "fps_alter_s": system.fps_lesen().get("alter_s"),
                     "os": system.os_zustand(),
                     "auto": system.auto_lesen(),
                     # Identitaet wie bei den seriellen Panels: der FDC zeigt

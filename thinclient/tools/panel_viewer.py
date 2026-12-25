@@ -1285,10 +1285,56 @@ def bild_merken(panel: str = "") -> None:
     if jetzt - _letzte_merkung < 5.0:
         return
     _letzte_merkung = jetzt
+    stream_stand_aktualisieren(letztes_bild=jetzt, panel=panel)
+
+
+def stream_stand_aktualisieren(**felder) -> None:
+    """Werte in /tmp/fdc-stream.json nachfuehren — die Datei liest power_idle.
+
+    Lesen-Zusammenfuehren-Schreiben in einem Rutsch: `bild_merken` (alle 5 s,
+    `letztes_bild`) und der fps-Takt (jede Sekunde) schreiben sonst einander
+    die Felder weg.  Atomar ueber eine Zwischendatei, damit der Leser nie eine
+    halbe Datei erwischt.
+    """
     try:
-        with open(STREAM_STATE, "w", encoding="utf-8") as datei:
-            json.dump({"letztes_bild": jetzt, "panel": panel}, datei)
+        daten: dict = {}
+        try:
+            with open(STREAM_STATE, encoding="utf-8") as datei:
+                geladen = json.load(datei)
+            if isinstance(geladen, dict):
+                daten = geladen
+        except (OSError, ValueError):
+            daten = {}
+        daten.update(felder)
+        zwischen = STREAM_STATE + ".tmp"
+        with open(zwischen, "w", encoding="utf-8") as datei:
+            json.dump(daten, datei)
+        os.replace(zwischen, STREAM_STATE)
     except OSError:
+        pass
+
+
+def fps_takt(steuerung) -> None:
+    """Bildrate des Viewers einmal je Sekunde nach /tmp/fdc-stream.json.
+
+    Quelle ist `_Steuerung.bildrate(panel_id)` — die Bilder der letzten zwei
+    Sekunden durch zwei.  Der Agent legt die Zahl in `/status` ab (`fps`,
+    `fps_panels`), damit der FDC in der Client-Zeile eine GEMESSENE Rate zeigen
+    kann statt nur der Abo-Rate aus dem Layout.
+    """
+    try:
+        teile = getattr(steuerung, "teile", None) or {}
+        panels: dict[str, float] = {}
+        for panel_id in list(teile):
+            try:
+                panels[str(panel_id)] = round(float(steuerung.bildrate(panel_id)), 1)
+            except Exception:                          # noqa: BLE001 - nie killen
+                continue
+        stream_stand_aktualisieren(
+            fps=round(sum(panels.values()), 1),
+            panels=panels,
+            fps_zeit=round(time.time(), 1))
+    except Exception:                                  # noqa: BLE001
         pass
 
 
@@ -2217,13 +2263,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                              if eingerichtet else
                              "kein Panel eingerichtet — Einrichtungs-Hinweis aktiv"),
               flush=True)
+    # Bildrate fuer den Agenten (/status -> FDC): einmal je Sekunde.
+    fps_uhr = QTimer()
+    fps_uhr.timeout.connect(lambda: fps_takt(steuerung))
+    fps_uhr.start(1000)
+    app._fps_uhr = fps_uhr
     # Sauber beenden, damit die Netz-Threads nicht hängen bleiben
     app.aboutToQuit.connect(steuerung.stop)
     return app.exec()
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())
 
 # ------------------------------------------------------- Abschiedsbildschirm
 # „Windows wird heruntergefahren"-Bildschirm: Vollbild, schwarz, Titel +
@@ -2391,3 +2439,13 @@ def abschied_pruefen() -> bool:
         fenster.raise_()
         _ABSCHIED["fenster"].append(fenster)
     return True
+
+
+# Der Start-Block gehoert ans DATEIENDE: als Skript laeuft Python die Datei der
+# Reihe nach ab.  Stand er oberhalb der Definitionen von `abschied_pruefen`,
+# `meldung_pruefen`, `AbschiedFenster` …, startete `main()` die Ereignisschleife,
+# bevor diese Namen existierten — der 1-s-Takt warf dann jede Sekunde
+# `NameError: name 'abschied_pruefen' is not defined` und der Abschieds- wie der
+# Gesperrt-Bildschirm erschien nie.  (So ausgeliefert in 0.12.75 … 0.12.82.)
+if __name__ == "__main__":
+    raise SystemExit(main())

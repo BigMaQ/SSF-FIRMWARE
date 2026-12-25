@@ -1,7 +1,7 @@
 {
-  "version": "0.12.82",
-  "datum": "2026-12-24",
-  "hinweis": "Abschiedsbildschirm-Absturz behoben",
+  "version": "0.12.83",
+  "datum": "2026-12-25",
+  "hinweis": "Abschiedsbildschirm und Gesperrt-Meldung wirklich (NameError im 1-s-Takt), Bildrate an den FDC, Rueckmeldung nach dem Betanken",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,13 +15,13 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "b8abcf1c66db6140a139e1c5a93768b70863698b4ad31a1f8c28a5f81fd1fc0e",
-      "bytes": 108656
+      "sha256": "648eab9b7fc6bd0e35dd102ac4629d65165c7c0f4246d19e4012f921477fcb58",
+      "bytes": 111138
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "8a0ed87bdafc92ec159da8c32d54ad24c4aa31131b5766bcf4ae0eb1da0f9b55",
-      "bytes": 64898
+      "sha256": "3ff2ae1d6310d646d606125d3f2d6da999b6408dea02d0d2512b2029431f54c6",
+      "bytes": 66813
     },
     {
       "pfad": "tools/panel_diag.py",
@@ -125,8 +125,8 @@
     },
     {
       "pfad": "firstboot.sh",
-      "sha256": "c5f2e45e26ee2c5185761596d7e66ab4298d867c2e9ec9efd345a3b93d4abf2c",
-      "bytes": 23773
+      "sha256": "7498f9b39e204b877c6b33df6a564f175dea4e175eb95a91add628de9ed6a50c",
+      "bytes": 25608
     }
   ]
 }
