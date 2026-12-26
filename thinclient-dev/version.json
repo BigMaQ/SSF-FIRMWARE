@@ -1,0 +1,132 @@
+{
+  "version": "0.13.1-dev0",
+  "datum": "2026-12-27",
+  "hinweis": "DEV-Kanal: Testpaket auf Basis 0.13.0 (Powertaste im Paket)",
+  "dateien": [
+    {
+      "pfad": "infra/__init__.py",
+      "sha256": "e58753c304283fa99a141fbf695d7625fe5c64930ba147ae9f3fa96f55d6295d",
+      "bytes": 14
+    },
+    {
+      "pfad": "infra/panel_stream.py",
+      "sha256": "46df3d4b35b43d09d65db3311b4cc912768fc6d22d66f00fab20a16ea06863ed",
+      "bytes": 44826
+    },
+    {
+      "pfad": "tools/panel_viewer.py",
+      "sha256": "25220b6a0556c63f5d02225c961ef6b76a9029aa80972c4855b6fa9ac7289635",
+      "bytes": 119983
+    },
+    {
+      "pfad": "tools/panel_agent.py",
+      "sha256": "a9a724414151dec255ca3a55864ed3cdc434d4c887210b7ca1d619e56bc10cf3",
+      "bytes": 72538
+    },
+    {
+      "pfad": "tools/panel_diag.py",
+      "sha256": "a1d97c95de18c2b721e418e1086c56a714020d24f826c2978ba245c7a7cba86f",
+      "bytes": 40606
+    },
+    {
+      "pfad": "tools/panel_grab.py",
+      "sha256": "0e81e68d58e6c40ee06b00c3fa29fa6bfb93a64e57e9da2dbc3dfbd5671cd3a2",
+      "bytes": 3080
+    },
+    {
+      "pfad": "tools/wlan_setup.py",
+      "sha256": "43cfa0476c5ac2a7ec6ae54682d71f78e4963bb28bc2c2386462bb62c1d34ca7",
+      "bytes": 46922
+    },
+    {
+      "pfad": "tools/ota_update.py",
+      "sha256": "73d6eb31d9aea0f8c53a01bd36f3b0df63e3425b05336f548554abd81161db54",
+      "bytes": 51612
+    },
+    {
+      "pfad": "tools/geraet_ident.py",
+      "sha256": "ee55c1a8f0d9c2bf8783aac02a877ff01b3a5a14f89778ab873b6c65e93b7433",
+      "bytes": 11933
+    },
+    {
+      "pfad": "tools/power_idle.py",
+      "sha256": "203b3f88bbf51d39d67e56bd1417847cb2a6aa045afeb30f6b3332ee04cdd162",
+      "bytes": 20466
+    },
+    {
+      "pfad": "tools/os_update.py",
+      "sha256": "179cfad257031cbe6980a6b84fc926b9c0dd85c06811de0dfe2874a120f10ac1",
+      "bytes": 10092
+    },
+    {
+      "pfad": "tools/panel_lang.py",
+      "sha256": "6d055b8b60741e4f101639120b881cfe4fd2f02d6422d12e25acc5e489b86941",
+      "bytes": 27394
+    },
+    {
+      "pfad": "tools/panel_selfcheck.py",
+      "sha256": "45229a2badbfd761f10c11ca1de6af39284df91618c8e69a50d844ae5b96eaa2",
+      "bytes": 16998
+    },
+    {
+      "pfad": "wait-for-x.sh",
+      "sha256": "4d878462bd1aeac96fc13d68ee61a4aa57fd68f50d95e8506e1e7a047a93d471",
+      "bytes": 364
+    },
+    {
+      "pfad": "firmware/mrvl/sd8897_uapsta.bin",
+      "sha256": "c366b003c8dbc07605fc6f8d1344f560c981afa2af38913a16c7525dc78f61a3",
+      "bytes": 717068
+    },
+    {
+      "pfad": "serial-erzeugen.sh",
+      "sha256": "c33681cd449778f5242b4cb53d5fb85dd3de9120c1e834188b509c0bb5af9187",
+      "bytes": 2001
+    },
+    {
+      "pfad": "clock-fix.sh",
+      "sha256": "1606600121b9514c29d89c62563040359a44afb476fdcffb2ca31ec95ab0c0a1",
+      "bytes": 806
+    },
+    {
+      "pfad": "tools/clock_sync.py",
+      "sha256": "79cce6b0595c0c20eef69a8a60a1181ecf0b8106f1aeba02fca78d5855912f9f",
+      "bytes": 4786
+    },
+    {
+      "pfad": "units/fdc-clock.service",
+      "sha256": "fc5fce8cb350110b8780ddd50a8a336bf9497fcee0c23bed12bda869386b6e32",
+      "bytes": 663
+    },
+    {
+      "pfad": "units/fdc-ident.service",
+      "sha256": "7dcb10c19ccb49e1e965bbd2b40433365f2f916eb6018be357018e6b1ce67cf3",
+      "bytes": 759
+    },
+    {
+      "pfad": "tools/powertaste.py",
+      "sha256": "43eff45ba362fd3741c9f70a7f27fe1c21a3906c4e03bac2192ed4d6c524b737",
+      "bytes": 7122
+    },
+    {
+      "pfad": "units/fdc-powertaste.service",
+      "sha256": "528e37aa98822e3d260a6460508a2dafda8eb1627d00feaadf4bd45e7df0fa75",
+      "bytes": 447
+    },
+    {
+      "pfad": "units/fdc-rechte.service",
+      "sha256": "568869885b8439f25e5ba2c85df4a8e0e690ffa68ffe6b224a827c6da8093dac",
+      "bytes": 748
+    },
+    {
+      "pfad": "timesyncd.conf",
+      "sha256": "c35c8307105ed088b212d705a847d5ce899bf3213de049cf1116c15d32edd620",
+      "bytes": 950
+    },
+    {
+      "pfad": "firstboot.sh",
+      "sha256": "7498f9b39e204b877c6b33df6a564f175dea4e175eb95a91add628de9ed6a50c",
+      "bytes": 25608
+    }
+  ]
+}
