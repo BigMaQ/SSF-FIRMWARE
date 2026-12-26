@@ -228,6 +228,56 @@ def hilfen_umschalten() -> bool:
     return an
 
 
+def tastatur_holen(fenster) -> None:
+    """Tasten an den Viewer holen — noetig, weil hier kein Window-Manager laeuft.
+
+    Ohne WM setzt niemand den X-Eingabefokus: er bleibt auf ``PointerRoot``,
+    und Tasten gehen an das Fenster unter dem Mauszeiger oder ins Leere.  Am
+    Wyse kam deshalb weder F9 noch STRG+I an, und ein Tastendruck weckte die
+    abgedunkelte Anzeige nicht (Befund 26.12.).  ``grabKeyboard`` holt die
+    Tasten app-weit, unabhaengig von jeglicher Fensterverwaltung.
+    """
+    try:
+        fenster.activateWindow()
+        fenster.setFocus(Qt.OtherFocusReason)
+        fenster.grabKeyboard()
+    except (RuntimeError, AttributeError):            # Fenster schon weg
+        pass
+
+
+def _tastatur_griff_none() -> bool:
+    """Hat gerade kein Fenster den Tastatur-Griff? (PySide6: QWidget, nicht QApplication.)"""
+    holer = getattr(QWidget, "keyboardGrabber", None) or getattr(
+        QApplication, "keyboardGrabber", None)
+    if holer is None:                       # Qt-Fassung ohne die Abfrage
+        return False
+    try:
+        return holer() is None
+    except (RuntimeError, TypeError):       # kein Fenster / kein Griff
+        return True
+
+
+def _tastatur_wache(fenster) -> None:
+    """Holt den Tastatur-Griff nach — aber nur, wenn ihn niemand hat.
+
+    Ohne die Bedingung wuerden sich zwei Fenster den Griff alle 2 s
+    gegenseitig wegnehmen (jedes will ihn zuruecknehmen); sobald eines ihn
+    hat, bleibt er dort liegen.
+    """
+    if _tastatur_griff_none():
+        tastatur_holen(fenster)
+
+
+def tastatur_wachen(fenster) -> None:
+    """Waechter-Uhr fuer den Tastatur-Griff — einmal je Fenster."""
+    if getattr(fenster, "_tastatur_uhr", None) is not None:
+        return
+    uhr = QTimer(fenster)
+    uhr.timeout.connect(lambda f=fenster: _tastatur_wache(f))
+    uhr.start(2000)
+    fenster._tastatur_uhr = uhr
+
+
 class DiagFensterMixin:
     """Selbstauskunft (Diag-Tafel) und Bildschirmschoner — für beide Fensterarten.
 
@@ -241,6 +291,8 @@ class DiagFensterMixin:
         self._dim_nach = float(os.environ.get("FDC_DIM_NACH", "45") or 45)
         self._dim_staerke = int(os.environ.get("FDC_DIM_ALPHA", "190") or 190)
         self._gestartet = time.monotonic()
+        #: Letzter Tastendruck — ein Druck weckt die abgedunkelte Anzeige
+        self._letzte_eingabe = time.monotonic()
         #: Selbstauskunft höchstens alle 15 s neu erheben (liest Dateien, fragt nmcli)
         self._bericht: Optional[object] = None
         self._bericht_stand = 0.0
@@ -279,6 +331,10 @@ class DiagFensterMixin:
 
     def abdunkeln_wenn_noetig(self, maler, flaeche, sekunden: float) -> bool:
         if self._dim_nach <= 0 or self._dim_staerke <= 0:
+            return False
+        # Ein Tastendruck an der Kiste weckt die Anzeige (Wunsch 26.12.)
+        letzte = float(getattr(self, "_letzte_eingabe", 0.0) or 0.0)
+        if (time.monotonic() - letzte) < self._dim_nach:
             return False
         if sekunden < self._dim_nach:
             return False
@@ -352,6 +408,13 @@ class PanelFenster(DiagFensterMixin, QWidget):
             fehlenden_schirm_merken(panel_id, screen)
         self.frame_da.connect(self._frame_anzeigen, Qt.QueuedConnection)
 
+    # -- Fenster -----------------------------------------------------------
+    def showEvent(self, ereignis) -> None:             # noqa: N802 (Qt-Name)
+        """Beim Erscheinen die Tastatur holen (kein Window-Manager am Client)."""
+        super().showEvent(ereignis)
+        tastatur_holen(self)
+        tastatur_wachen(self)
+
     # -- vom Netz ----------------------------------------------------------
     def frame_uebernehmen(self, jpeg: bytes, breite: int, hoehe: int) -> None:
         """Wird im Netz-Thread aufgerufen — nur weiterreichen."""
@@ -413,6 +476,7 @@ class PanelFenster(DiagFensterMixin, QWidget):
         Tastatur ist das der schnellste Weg, ohne FDC-Umweg zu prüfen, ob der
         sichtbare Ausschnitt stimmt.
         """
+        self._letzte_eingabe = time.monotonic()
         if ereignis.key() == Qt.Key_I and bool(ereignis.modifiers() & Qt.ControlModifier):
             # STRG+I schaltet das Support-Overlay um (ein/aus).
             info_overlay_toggle()
@@ -657,6 +721,13 @@ class CanvasFenster(DiagFensterMixin, QWidget):
             "kb": 0.0, "fenster": [], "diag": bool(diag),
         }
 
+    # -- Fenster -----------------------------------------------------------
+    def showEvent(self, ereignis) -> None:             # noqa: N802 (Qt-Name)
+        """Beim Erscheinen die Tastatur holen (kein Window-Manager am Client)."""
+        super().showEvent(ereignis)
+        tastatur_holen(self)
+        tastatur_wachen(self)
+
     # -- Netz --------------------------------------------------------------
     def frame_uebernehmen(self, panel_id: str, jpeg: bytes,
                           breite: int, hoehe: int) -> None:
@@ -690,6 +761,7 @@ class CanvasFenster(DiagFensterMixin, QWidget):
 
     def keyPressEvent(self, ereignis) -> None:         # noqa: N802 (Qt-Name)
         """F9 blendet die Ausrichthilfen ein/aus (siehe PanelFenster)."""
+        self._letzte_eingabe = time.monotonic()
         if ereignis.key() == Qt.Key_I and bool(ereignis.modifiers() & Qt.ControlModifier):
             # STRG+I schaltet das Support-Overlay um (ein/aus).
             info_overlay_toggle()
@@ -1118,6 +1190,11 @@ def _engine(text: str) -> tuple[str, int]:
 def layout_aus_datei(pfad: str) -> Layout:
     with open(pfad, encoding="utf-8") as datei:
         roh = json.load(datei)
+    return layout_aus_daten(roh)
+
+
+def layout_aus_daten(roh: dict) -> Layout:
+    """Layout aus einem schon gelesenen JSON-Dikte bauen (auch fuer /live)."""
     host, port = _engine(str(roh.get("engine") or "127.0.0.1:8787"))
     flaeche = roh.get("canvas") or {}
     leinwaende: list = []
@@ -1413,6 +1490,129 @@ def _leinwand_bauen(layout: Layout, steuerung: _Steuerung, schirme,
               flush=True)
         gebaut.append(canvas)
     return gebaut
+
+
+# -- Live-Geometrie (Insta-Edit) -------------------------------------------
+#: Der Agent schreibt diese Datei auf PUT /live (kein Dienstneustart); hier
+#: wird sie im kurzen Takt gelesen und im laufenden Fenster angewandt.
+LIVE_DATEI = Path("/tmp/fdc-live.json")
+_LIVE = {"seq": 0, "mtime": 0.0}
+
+
+def _schirm_rechteck(index: int) -> tuple[int, int, int, int]:
+    schirme = QApplication.screens()
+    if 0 <= index < len(schirme):
+        geo = schirme[index].geometry()
+        return (geo.x(), geo.y(), geo.width(), geo.height())
+    return (0, 0, 1920, 1080)
+
+
+def live_anwenden() -> bool:
+    """Geometrie aus der Live-Datei uebernehmen — ohne Neustart.
+
+    Nur Ort/Groesse/Schalter: ein Panel, fuer das es kein Fenster gibt, bleibt
+    aussen vor (Struktur-Aenderungen laufen weiter ueber PUT /config und den
+    Dienstneustart).  Rueckgabe: wurde etwas geaendert?
+    """
+    try:
+        mtime = LIVE_DATEI.stat().st_mtime
+    except OSError:
+        return False
+    if mtime <= _LIVE["mtime"]:
+        return False
+    _LIVE["mtime"] = mtime
+    try:
+        roh = json.loads(LIVE_DATEI.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(roh, dict):
+        return False
+    try:
+        seq = int(roh.get("seq") or 0)
+    except (TypeError, ValueError):
+        seq = 0
+    if seq and seq <= _LIVE["seq"]:
+        return False
+    _LIVE["seq"] = seq
+    try:
+        layout = layout_aus_daten(roh)
+    except (KeyError, TypeError, ValueError):
+        return False
+    auftraege = {a.panel: a for a in layout.panels}
+    geaendert = False
+    for fenster in list(PANEL_FENSTER):
+        try:
+            if isinstance(fenster, PanelFenster):
+                auftrag = auftraege.get(fenster.panel_id)
+                if auftrag is None:
+                    continue
+                rect = rect_berechnen(auftrag, _schirm_rechteck(auftrag.screen))
+                if (fenster.x(), fenster.y(), fenster.width(),
+                        fenster.height()) != rect:
+                    fenster.setGeometry(*rect)
+                    geaendert = True
+                for name, wert in (("scale", auftrag.scale), ("zoom", auftrag.zoom),
+                                   ("rotate", auftrag.rotate), ("hilfen", auftrag.hilfen),
+                                   ("diag", auftrag.diag)):
+                    if getattr(fenster, name, None) != wert:
+                        setattr(fenster, name, wert)
+                        geaendert = True
+                fenster.update()
+            elif isinstance(fenster, CanvasFenster):
+                canvas_w = int(layout.canvas_w or 0)
+                canvas_h = int(layout.canvas_h or 0)
+                for flaeche in layout.leinwaende or []:
+                    canvas_w = int(flaeche.get("width") or canvas_w)
+                    canvas_h = int(flaeche.get("height") or canvas_h)
+                if canvas_w > 0 and (canvas_w, canvas_h) != (fenster.canvas_w,
+                                                             fenster.canvas_h):
+                    fenster.canvas_w, fenster.canvas_h = canvas_w, canvas_h
+                    geaendert = True
+                if float(layout.rotate or 0.0) != float(fenster.rotate or 0.0):
+                    fenster.rotate = float(layout.rotate or 0.0)
+                    geaendert = True
+                for auftrag in layout.panels:
+                    teil = fenster.teile.get(auftrag.panel)
+                    if not teil:
+                        continue
+                    if auftrag.rect and auftrag.rect[2] > 0 and auftrag.rect[3] > 0:
+                        neu = (int(auftrag.rect[0]), int(auftrag.rect[1]),
+                               int(auftrag.rect[2]), int(auftrag.rect[3]))
+                    else:
+                        hoehe = int(auftrag.height or (fenster.canvas_h //
+                                                       max(1, len(fenster.teile))))
+                        neu = (int(auftrag.offset_x), int(auftrag.offset_y),
+                               int(auftrag.width or fenster.canvas_w), hoehe)
+                    if tuple(teil.get("rect") or ()) != neu:
+                        teil["rect"] = neu
+                        geaendert = True
+                    if teil.get("scale") != auftrag.scale:
+                        teil["scale"] = auftrag.scale
+                        geaendert = True
+                    if float(teil.get("zoom") or 1.0) != float(auftrag.zoom or 1.0):
+                        teil["zoom"] = float(auftrag.zoom or 1.0)
+                        geaendert = True
+                    if bool(teil.get("diag")) != bool(auftrag.diag):
+                        teil["diag"] = bool(auftrag.diag)
+                        geaendert = True
+                    if float(teil.get("rotate") or 0.0) != float(auftrag.rotate or 0.0):
+                        teil["rotate"] = float(auftrag.rotate or 0.0)
+                        geaendert = True
+                if auftraege and fenster.hilfen != any(a.hilfen for a in layout.panels):
+                    fenster.hilfen = any(a.hilfen for a in layout.panels)
+                    geaendert = True
+                fenster.update()
+        except (RuntimeError, AttributeError, TypeError, ValueError):
+            continue
+    return geaendert
+
+
+def live_takt() -> QTimer:
+    """Kurzer Takt (20 ms) fuer die Live-Datei — ein stat() je Runde."""
+    uhr = QTimer()
+    uhr.timeout.connect(live_anwenden)
+    uhr.start(20)
+    return uhr
 
 
 def eigene_ip() -> str:
@@ -2268,6 +2468,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     fps_uhr.timeout.connect(lambda: fps_takt(steuerung))
     fps_uhr.start(1000)
     app._fps_uhr = fps_uhr
+    # Live-Geometrie (Insta-Edit): 30-ms-Takt, ein stat() je Runde — der Agent
+    # schreibt /tmp/fdc-live.json auf PUT /live, ohne den Dienst neu zu starten.
+    live_uhr = live_takt()
+    app._live_uhr = live_uhr
     # Sauber beenden, damit die Netz-Threads nicht hängen bleiben
     app.aboutToQuit.connect(steuerung.stop)
     return app.exec()

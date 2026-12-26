@@ -7,7 +7,9 @@ auf dem Gerät arbeiten muss:
 
     GET  /status    Zustand: Hostname, Rolle, laufende Panels, Auflösung, Version
     GET  /config    aktuelles Layout als JSON
-    PUT  /config    neues Layout setzen -> Datei schreiben -> Viewer neu starten
+    PUT  /config    neues Layout setzen -> Datei schreiben; Viewer nur dann
+                    neu starten, wenn sich die Struktur aendert (sonst /live)
+    PUT  /live      nur Geometrie/Schalter -> /tmp/fdc-live.json, kein Neustart
     POST /restart   Viewer-Dienst neu starten
     GET  /log?n=80  letzte Zeilen des Viewer-Dienstes
 
@@ -35,6 +37,55 @@ from pathlib import Path
 from typing import Optional
 
 VERSION = "1.0.0"
+#: Live-Geometrie (Insta-Edit): der Viewer liest sie im 30-ms-Takt und setzt
+#: Ort/Groesse/Schalter im laufenden Fenster um — ohne Dienstneustart.
+LIVE_DATEI = "/tmp/fdc-live.json"
+
+
+def live_schreiben(layout: dict) -> int:
+    """Layout als Live-Stand ablegen (atomar). Rueckgabe: laufende Nummer."""
+    seq = int(time.time() * 1000.0)
+    daten = dict(layout)
+    daten["seq"] = seq
+    ziel = Path(LIVE_DATEI)
+    tmp = ziel.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(daten, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(ziel)
+    return seq
+
+
+def _panel_struktur(eintrag: dict) -> tuple:
+    """Was an einem Panel ein Fenster oder einen Stream-Abo braucht."""
+    return (str(eintrag.get("panel") or ""), int(eintrag.get("screen") or 0),
+            bool(eintrag.get("canvas", False)), bool(eintrag.get("strecken", False)),
+            bool(eintrag.get("test", False)), int(eintrag.get("fps") or 15),
+            int(eintrag.get("engine_fps") or eintrag.get("fps") or 15),
+            tuple(int(v) for v in (eintrag.get("crop") or ()))
+            if eintrag.get("crop") else ())
+
+
+def struktur_gleich(alt: dict, neu: dict) -> bool:
+    """Reicht die Live-Datei, oder muss der Viewer neu starten?
+
+    Gleich heisst: gleiche Engine, gleicher Modus, gleiche Leinwaende und
+    dieselben Panels mit denselben Stream-Einstellungen.  Ort, Groesse, Zoom,
+    Skalierung, Drehung und die Schalter (diag/hilfen) duerfen sich geaendert
+    haben — die setzt der Viewer live.
+    """
+    if not alt:
+        return False
+    if (str(alt.get("engine") or "") != str(neu.get("engine") or "")
+            or str(alt.get("mode") or "") != str(neu.get("mode") or "")
+            or bool(alt.get("vollbild", True)) != bool(neu.get("vollbild", True))
+            or bool(alt.get("debug", False)) != bool(neu.get("debug", False))):
+        return False
+    if (alt.get("canvas") or {}) != (neu.get("canvas") or {}):
+        return False
+    if (alt.get("leinwaende") or []) != (neu.get("leinwaende") or []):
+        return False
+    alt_p = [_panel_struktur(e) for e in (alt.get("panels") or [])]
+    neu_p = [_panel_struktur(e) for e in (neu.get("panels") or [])]
+    return alt_p == neu_p
 #: Solange diese Datei existiert, laeuft die Einrichtung (apt) — Neustart gesperrt.
 FIRSTBOOT_MARKER = "/var/lib/fdc/.firstboot-laeuft"
 #: So lange steht der Abschiedsbildschirm (Viewer zeigt ihn im Vollbild).
@@ -1147,18 +1198,41 @@ def baue_handler(system: System, token: str, startzeit: float):
                     return self._fehler(400, "Objekt erwartet")
                 return self._antwort(200, {"ok": True,
                                            "auto": system.auto_schreiben(daten)})
+            if pfad == "/live":
+                # Insta-Edit: nur die Live-Datei schreiben — der Viewer laeuft weiter.
+                try:
+                    roh = self._body()
+                    layout = pruefe_layout(roh)
+                except (ValueError, json.JSONDecodeError) as exc:
+                    return self._fehler(400, str(exc))
+                try:
+                    seq = live_schreiben(layout)
+                except OSError as exc:
+                    return self._fehler(500, f"Live-Datei nicht schreibbar: {exc}")
+                return self._antwort(200, {"ok": True, "meldung": "live",
+                                           "seq": seq, "layout": layout})
             if pfad != "/config":
                 return self._fehler(404,
-                                    "beschreibbar: /config, /geraet, /power, /auto")
+                                    "beschreibbar: /config, /live, /geraet, /power, /auto")
             try:
                 roh = self._body()
                 layout = pruefe_layout(roh)
             except (ValueError, json.JSONDecodeError) as exc:
                 return self._fehler(400, str(exc))
+            alt = system.layout_lesen()
             try:
                 system.layout_schreiben(layout)
             except OSError as exc:
                 return self._fehler(500, f"Layout nicht schreibbar: {exc}")
+            if struktur_gleich(alt, layout):
+                # Nur Ort/Groesse/Schalter: der Viewer uebernimmt das live —
+                # kein Dienstneustart, kein Bildaussetzer (Befund 26.12.).
+                try:
+                    seq = live_schreiben(layout)
+                except OSError as exc:
+                    return self._fehler(500, f"Live-Datei nicht schreibbar: {exc}")
+                return self._antwort(200, {"ok": True, "meldung": "uebernommen",
+                                           "seq": seq, "layout": layout})
             ok, meldung = system.neu_starten()
             return self._antwort(200 if ok else 500,
                                  {"ok": ok, "meldung": meldung, "layout": layout})

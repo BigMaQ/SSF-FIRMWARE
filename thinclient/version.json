@@ -1,7 +1,7 @@
 {
-  "version": "0.12.83",
-  "datum": "2026-12-25",
-  "hinweis": "Abschiedsbildschirm und Gesperrt-Meldung wirklich (NameError im 1-s-Takt), Bildrate an den FDC, Rueckmeldung nach dem Betanken",
+  "version": "0.13.0",
+  "datum": "2026-12-27",
+  "hinweis": "Powertaste: fdc-powertaste.service + tools/powertaste.py jetzt im Paket; Abschiedsbildschirm/Gesperrt-Meldung; Bildrate an den FDC",
   "dateien": [
     {
       "pfad": "infra/__init__.py",
@@ -15,13 +15,13 @@
     },
     {
       "pfad": "tools/panel_viewer.py",
-      "sha256": "648eab9b7fc6bd0e35dd102ac4629d65165c7c0f4246d19e4012f921477fcb58",
-      "bytes": 111138
+      "sha256": "25220b6a0556c63f5d02225c961ef6b76a9029aa80972c4855b6fa9ac7289635",
+      "bytes": 119983
     },
     {
       "pfad": "tools/panel_agent.py",
-      "sha256": "3ff2ae1d6310d646d606125d3f2d6da999b6408dea02d0d2512b2029431f54c6",
-      "bytes": 66813
+      "sha256": "573830d2bddb93ef6ba5c3cf8441606b71ae57cdbe359a9aeeb4e3f914f5430c",
+      "bytes": 70456
     },
     {
       "pfad": "tools/panel_diag.py",
