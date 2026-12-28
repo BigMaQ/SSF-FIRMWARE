@@ -5,6 +5,11 @@
 #include <EEPROM.h>
 #include <avr/wdt.h>
 
+// WDT fuettern — ausser im 1200-Baud-Touch mit DTR=low (Bootloader-Reset).
+static inline void wdtFuettern() {
+  if (!(Serial.baud() == 1200 && !Serial.dtr())) wdt_reset();
+}
+
 // ============================================================================
 // PIN DEFINITIONS
 // ============================================================================
@@ -50,8 +55,8 @@ const int pinStby      = A0;  // STBY   → IN3 bit 6
 // ============================================================================
 // PANEL IDENTIFICATION
 // ============================================================================
-const char* PANEL_IDENT = "ATC, v1.5 MAQ";
-const char  FW_VERSION[] = "1.5";
+const char* PANEL_IDENT = "ATC, v1.6 MAQ";
+const char  FW_VERSION[] = "1.6";
 const char  PANEL_SN_PREFIX[] = "ATC-";
 bool identSentOnStart = false;
 unsigned long pauseUntil = 0;
@@ -77,34 +82,38 @@ const int DISP_DEVICE = 0;
 const uint8_t BACKLIGHT_MASK = 0b11111111;  // alle 8 Bits = Backlight
 
 uint8_t desiredBacklight = 0x00;   // LED1-Muster: alle 8 Bits = Backlight
-uint8_t hwBacklight      = 0x00;
 
 bool desiredAtcFailLed = true;   // true = ATC FAIL active (LED ON until host clears it via STATE:01 or LED2:00000000)
-bool hwAtcFailLed      = true;
 bool ledTestActive     = false; // true during boot/DIAG LED tests (disables offline-force for ATC FAIL)
 
 uint8_t desiredBrightness = 0;
-uint8_t hwBrightness = 0;
 
 bool diagActive = false;  // DIAG-Testmodus (Muster werden direkt ausgegeben)
+
+// DIAG sichert/restauriert den Host-Zustand (LEDs, Helligkeit, Anzeige)
+// diagSaveDisplayCfg: Bits 0-3 = Display-Helligkeit, Bit 4 = ATC FAIL LED
+uint8_t diagSaveBacklight = 0;
+uint8_t diagSaveBrightness = 0;
+uint8_t diagSaveDisplayCfg = 15;
+char diagSaveText[5] = "    ";
 
 // ============================================================================
 // DISPLAY STATE
 // ============================================================================
-String displayText4 = "    ";  // 4 chars for the single 4-digit display
+char displayText4[9] = "    ";  // 4 chars window for the single 4-digit display
 uint8_t displayBrightness = 15;  // MAX7219 brightness (0-15), default full
 
 // XPDR multi-source display routing
 //   dsp1 = complete squawk   (L:N_FREQ_XPDR_SELECTED)
 //   dsp2 = char count 0..4   (L:N_PED_XPDR_CHAR_DISPLAYED)
 //   dsp3 = partial/standby   (L:N_FREQ_STANDBY_XPDR_SELECTED)
-String dsp1Value = "";      // complete squawk code
+char dsp1Value[8] = "";   // complete squawk code
 int    dsp2Value = -1;      // character count (-1 = never received, 0..4)
-String dsp3Value = "";      // standby / partial entry
+char dsp3Value[8] = "";   // standby / partial entry
 bool   dsp2Active = false;  // true once first dsp2 received (enables routing)
 
 // Scrolling support for the 4-digit display
-String currentFull = "";
+char currentFull[9] = "";
 int scrollOffset = 0;
 unsigned long lastScrollTs = 0;
 const unsigned long SCROLL_INTERVAL_MS = 300;
@@ -122,9 +131,6 @@ uint8_t  lastInputState3 = 0x00;
 uint8_t  prevInputState1 = 0x00;
 uint8_t  prevInputState2 = 0x00;
 uint8_t  prevInputState3 = 0x00;
-uint8_t  pendingChanged1 = 0x00;
-uint8_t  pendingChanged2 = 0x00;
-uint8_t  pendingChanged3 = 0x00;
 
 // ============================================================================
 // TIMING / THROTTLES / DEBOUNCE
@@ -143,7 +149,7 @@ unsigned long lastDebounceTs = 0;
 uint8_t  CFG_BUTTON_DEBOUNCE = 25;     // Button debounce time in ms (00-99), default 25ms
 uint16_t CFG_LED_REFRESH = 1200;      // LED refresh interval in ms, default 1200ms
 uint16_t CFG_DISPLAY_REFRESH = 1200;  // Display refresh interval in ms, default 1200ms
-String   CFG_AIRCRAFT_REG = "D-A320"; // Aircraft registration, default D-A320, max 8 chars
+char     CFG_AIRCRAFT_REG[9] = "D-A320"; // Aircraft registration, default D-A320, max 8 chars
 bool settingsEnabled = false;
 const char SETTINGS_PIN[] = "0815";
 char CFG_PCB_VERSION[9] = "PCB 1.0";
@@ -153,116 +159,69 @@ char CFG_PCB_VERSION[9] = "PCB 1.0";
 // ============================================================================
 
 // Button definitions for IN1 (register/chip 1) — 8 bits from 1x HC165
-struct ButtonDef {
-  const char* name;     // Display name (max 4 chars for ATC)
-  uint8_t ledRegister;  // 1 = backlight shift register, 2 = direct LED (ATC FAIL), 0 = no LED
-  uint8_t ledBit;       // 0-7 (which bit in that register), or 0 for direct
+// Button definitions for IN1 (register/chip 1) - 8 bits from 1x HC165
+const char* buttons_IN1[8] = {
+  "ALL ",  // Bit 0: ALL
+  "AbU ",  // Bit 1: ABV
+  "bLuU",  // Bit 2: BLW
+  "On  ",  // Bit 3: ON
+  "tArA",  // Bit 4: TARA
+  "tA  ",  // Bit 5: TA
+  "Stby",  // Bit 6: STBY
+  "tHrt",  // Bit 7: THRT
 };
 
-// IN1 button definitions (1st Shifter, 8 total) — Mode/Data keys
-const ButtonDef buttons_IN1[8] = {
-  {"ALL ", 1, 0},  // Bit 0: ALL
-  {"AbU ", 1, 1},  // Bit 1: ABV
-  {"bLuU", 1, 2},  // Bit 2: BLW
-  {"On  ", 1, 3},  // Bit 3: ON
-  {"tArA", 1, 4},  // Bit 4: TARA
-  {"tA  ", 1, 5},  // Bit 5: TA
-  {"Stby", 1, 6},  // Bit 6: STBY
-  {"tHrt", 1, 7},  // Bit 7: THRT
-};
-
-// IN2 button definitions (2nd Shifter, 8 total) — Numeric keypad
-const ButtonDef buttons_IN2[8] = {
-  {"0   ", 0, 0},  // Bit 0: 0
-  {"1   ", 0, 0},  // Bit 1: 1
-  {"2   ", 0, 0},  // Bit 2: 2
-  {"3   ", 0, 0},  // Bit 3: 3
-  {"4   ", 0, 0},  // Bit 4: 4
-  {"5   ", 0, 0},  // Bit 5: 5
-  {"6   ", 0, 0},  // Bit 6: 6
-  {"7   ", 0, 0},  // Bit 7: 7
+// Button definitions for IN2 (2nd Shifter, 8 total) - Numeric keypad
+const char* buttons_IN2[8] = {
+  "0   ",  // Bit 0: 0
+  "1   ",  // Bit 1: 1
+  "2   ",  // Bit 2: 2
+  "3   ",  // Bit 3: 3
+  "4   ",  // Bit 4: 4
+  "5   ",  // Bit 5: 5
+  "6   ",  // Bit 6: 6
+  "7   ",  // Bit 7: 7
 };
 
 // Button definitions for IN3 (direct pins)
-const ButtonDef buttons_IN3[8] = {
-  {"On  ", 0, 0},  // Bit 0: ON
-  {"SyS2", 0, 0},  // Bit 1: SYS2
-  {"SyS1", 0, 0},  // Bit 2: SYS1
-  {"IdEnt", 2, 0},  // Bit 3: IDENT — direct LED (ATC FAIL)
-  {"AUtO", 0, 0},  // Bit 4: AUTO
-  {"CLr ", 0, 0},  // Bit 5: CLR
-  {"Stby", 0, 0},  // Bit 6: STBY
-  {"UnUSEd",0, 0}, // Bit 7: free
+const char* buttons_IN3[8] = {
+  "On  ",  // Bit 0: ON
+  "SyS2",  // Bit 1: SYS2
+  "SyS1",  // Bit 2: SYS1
+  "IdEnt", // Bit 3: IDENT
+  "AUtO",  // Bit 4: AUTO
+  "CLr ",  // Bit 5: CLR
+  "Stby",  // Bit 6: STBY
+  "UnUSEd",// Bit 7: free
 };
 
-const ButtonDef* getButtonDef(uint8_t bitIndex, uint8_t registerNum) {
+const char* getButtonDef(uint8_t bitIndex, uint8_t registerNum) {
   switch (registerNum) {
-    case 1:  return &buttons_IN1[bitIndex];
-    case 2:  return &buttons_IN2[bitIndex];
-    default: return &buttons_IN3[bitIndex];
+    case 1:  return buttons_IN1[bitIndex];
+    case 2:  return buttons_IN2[bitIndex];
+    default: return buttons_IN3[bitIndex];
   }
-}
-
-void displayButtonPressed(uint8_t bitIndex, uint8_t registerNum) {
-  const ButtonDef *btn = getButtonDef(bitIndex, registerNum);
-  displayText4 = btn->name;
-  updateDisplay4(displayText4);
-}
-
-void displayButtonReleased(uint8_t bitIndex, uint8_t registerNum) {
-  displayText4 = "rEL ";
-  updateDisplay4(displayText4);
-}
-
-void controlButtonLED(uint8_t bitIndex, uint8_t registerNum, bool pressed) {
-  const ButtonDef *btn = getButtonDef(bitIndex, registerNum);
-  
-  // Check for direct LED pin (ATC FAIL) — ledRegister == 2
-  if (btn->ledRegister == 2) {
-    desiredAtcFailLed = pressed;
-    applyLEDOutputs();
-    return;
-  }
-  
-  // Shift register backlight LEDs: ledRegister == 1
-  if (btn->ledRegister == 1) {
-    uint8_t ledMask = 1 << btn->ledBit;
-    if (pressed) {
-      desiredBacklight |= ledMask;
-    } else {
-      desiredBacklight &= ~ledMask;
-    }
-    applyLEDOutputs();
-    return;
-  }
-  
-  // ledRegister == 0: no LED
 }
 
 // ============================================================================
 // BOOT / CONNECTION STATE
 // ============================================================================
-enum BootState { BOOT_INIT, BOOT_FADE, BOOT_RUNNING, BOOT_DIAG_MENU, BOOT_DIAG_TEST };
+enum BootState { BOOT_INIT, BOOT_SHOW, BOOT_RUNNING, BOOT_DIAG_MENU };
 BootState bootState = BOOT_INIT;
-unsigned long bootFadeStart = 0;
-const unsigned long BOOT_FADE_DURATION_MS = 1500;
-unsigned long bootSequenceStart = 0;
+unsigned long bootShowStart = 0;
 
 // External state control (from host via STATE:00/01)
 bool hostOnline = false;  // false = offline, true = online
-String offlineMessage = "noFS";       // 4 chars for offline indicator
-String offlineMessageClear = "    ";  // 4 spaces for clear
+const char offlineMessage[] = "noFS";  // 4 chars for offline indicator
 unsigned long offlineDisplayStart = 0;
 const unsigned long OFFLINE_DISPLAY_DURATION_MS = 10000;
 bool offlineMessageShown = false;
 
 // DIAG mode state (menu & test)
 unsigned long diagStartTime = 0;
-int diagStage = 0;
 bool diagComboWasActive = false;
 
-// Boot complete timestamp for DIAG timeout (30s after boot)
-unsigned long bootCompleteTime = 0;
+// bootShowStart dient nach der Bootsequenz als Zeitstempel fuer den DIAG-Timeout
 const unsigned long DIAG_AVAILABLE_MS = 30000;  // 30 seconds
 
 // Menu related state
@@ -276,46 +235,36 @@ const unsigned long MENU_INACTIVITY_TIMEOUT_MS = 15000;
 bool lastClrPressed = false;
 bool lastUpPressed = false;
 bool lastDownPressed = false;
-unsigned long lastClrPressTime = 0;
-
-// If a full diag test was requested from the menu, return to menu afterwards
-bool diagReturnToMenu = false;
 
 // ============================================================================
 // RUNTIME BUFFERS / FLAGS
 // ============================================================================
-String serialAccum = "";
+// Serial-Zeilenpuffer (kein dynamisches Textobjekt -> kein Heap-Fragmentieren)
+const uint16_t RX_LINE_MAX = 200;
+char rxLine[RX_LINE_MAX + 1];
+uint16_t rxLen = 0;
+bool rxOverflow = false;
 bool forceSendNext = false;
 
 // ============================================================================
-// HELPER FUNCTIONS - STRING FORMATTING
+// HELPER FUNCTIONS - TEXT FORMATTING (feste Puffer, kein dynamischer Text)
 // ============================================================================
-String bin16(uint16_t w) {
-  String s = "";
-  for (int i = 15; i >= 0; i--) s += ((w & (1 << i)) ? '1' : '0');
-  return s;
+static void copyText(char *dst, const char *src, size_t maxLen) {
+  if (maxLen == 0) return;
+  strncpy(dst, src, maxLen - 1);
+  dst[maxLen - 1] = 0;
 }
 
-String bin8(byte b) {
-  String s = "";
-  for (int i = 7; i >= 0; i--) s += ((b & (1 << i)) ? '1' : '0');
-  return s;
+char* bin8(byte b, char *out) {
+  for (int i = 0; i < 8; i++) out[i] = ((b >> (7 - i)) & 1) ? '1' : '0';
+  out[8] = 0;
+  return out;
 }
 
-uint8_t parseBin8(const String &s) {
+uint8_t parseBin8(const char *s) {
   uint8_t v = 0;
-  for (int i = 0; i < s.length(); i++) {
-    char c = s.charAt(i);
-    if (c == '0' || c == '1') v = (v << 1) | (c == '1' ? 1 : 0);
-  }
-  return v;
-}
-
-uint16_t parseBin16(const String &s) {
-  uint16_t v = 0;
-  for (int i = 0; i < s.length(); i++) {
-    char c = s.charAt(i);
-    if (c == '0' || c == '1') v = (v << 1) | (c == '1' ? 1 : 0);
+  for (; *s; s++) {
+    if (*s == '0' || *s == '1') v = (uint8_t)((v << 1) | (*s == '1' ? 1 : 0));
   }
   return v;
 }
@@ -323,7 +272,7 @@ uint16_t parseBin16(const String &s) {
 // Perform a fast software reset using the watchdog
 void triggerSoftwareReset(bool showMessage = true) {
   if (showMessage) {
-    displayTextFull("rESE", "t");
+    displayTextFull("rESEt");
     delay(1000);
   }
   Serial.flush();
@@ -357,6 +306,17 @@ void setDisplayBrightness(uint8_t brightness) {
 //    ---
 //     d   (dp)
 // Bit pattern: 0bDPgfedcba
+static const uint8_t SEG_TABLE[64] PROGMEM = {
+  0x00,0x00,0x00,0x00,0x04,0x00,0x00,0x00, // 32 ' ' .. 39
+  0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00, // 40 '(' .. 47 '/'
+  0x7E,0x30,0x6D,0x79,0x33,0x5B,0x5F,0x70, // 48 '0' .. 55 '7'
+  0x7F,0x7B,0x00,0x00,0x00,0x09,0x00,0x00, // 56 '8' .. 63 '?'
+  0x00,0x77,0x1F,0x4E,0x3D,0x4F,0x47,0x5E, // 64 '@' .. 71 'G'
+  0x37,0x30,0x3C,0x00,0x0E,0x15,0x15,0x7E, // 72 'H' .. 79 'O'
+  0x67,0x00,0x05,0x5B,0x0F,0x3E,0x00,0x00, // 80 'P' .. 87 'W'
+  0x37,0x3B,0x00,0x00,0x00,0x00,0x00,0x08  // 88 'X' .. 95 '_'
+};
+
 byte charTo7Seg(char c) {
   // Special characters for better display
   if (c == '$') return 0b00000100;  // Custom "m": segments c,e
@@ -366,74 +326,40 @@ byte charTo7Seg(char c) {
   if (c == 'i') return 0b00010000;
   if (c == 'm') return 0b00010101;
   if (c == 'y') return 0b00111011;
-  
+
   c = toupper(c);
-  switch (c) {
-    case '0': return 0b01111110;
-    case '1': return 0b00110000;
-    case '2': return 0b01101101;
-    case '3': return 0b01111001;
-    case '4': return 0b00110011;
-    case '5': return 0b01011011;
-    case '6': return 0b01011111;
-    case '7': return 0b01110000;
-    case '8': return 0b01111111;
-    case '9': return 0b01111011;
-    case 'A': return 0b01110111;
-    case 'B': return 0b00011111;
-    case 'C': return 0b01001110;
-    case 'D': return 0b00111101;
-    case 'E': return 0b01001111;
-    case 'F': return 0b01000111;
-    case 'G': return 0b01011110;
-    case 'H': return 0b00110111;
-    case 'I': return 0b00110000;
-    case 'J': return 0b00111100;
-    case 'L': return 0b00001110;
-    case 'M': return 0b00010101;
-    case 'N': return 0b00010101;
-    case 'O': return 0b01111110;
-    case 'P': return 0b01100111;
-    case 'R': return 0b00000101;
-    case 'S': return 0b01011011;
-    case 'T': return 0b00001111;
-    case 'U': return 0b00111110;
-    case 'X': return 0b00110111;
-    case 'Y': return 0b00111011;
-    case '-': return 0b00000001;
-    case '_': return 0b00001000;
-    case '=': return 0b00001001;
-    case ' ': return 0b00000000;
-    default:  return 0b00000000;
-  }
+  uint8_t idx = (uint8_t)c - 0x20;
+  if (idx < 64) return pgm_read_byte(&SEG_TABLE[idx]);
+  return 0b00000000;
 }
 
-void updateDisplay4(const String &text) {
+void updateDisplay4(const char *text) {
   // text is up to 4 characters; device 0
   // MAX7219: digit 0 is rightmost, digit 3 is leftmost (for 4-digit display)
   int textPos = 0;
+  int textLen = strlen(text);
   for (int digitPos = 0; digitPos < 4; digitPos++) {
-    if (textPos >= text.length()) {
+    if (textPos >= textLen) {
       lc.setRow(DISP_DEVICE, 3 - digitPos, 0b00000000);  // Blank remaining digits
       continue;
     }
     
-    char c = text.charAt(textPos);
+    char c = text[textPos];
     
     // Skip decimal points — they're modifiers, not characters
     if (c == '.') {
       textPos++;
-      if (textPos >= text.length()) {
+      if (textPos >= textLen) {
         lc.setRow(DISP_DEVICE, 3 - digitPos, 0b00000000);
         continue;
       }
-      c = text.charAt(textPos);
+      c = text[textPos];
     }
     
     byte pattern = charTo7Seg(c);
     
     // Check if next char is a decimal point (applies to current digit)
-    if (textPos + 1 < text.length() && text.charAt(textPos + 1) == '.') {
+    if (textPos + 1 < textLen && text[textPos + 1] == '.') {
       pattern |= 0b10000000;  // Set DP bit
     }
     
@@ -444,21 +370,22 @@ void updateDisplay4(const String &text) {
 
 // Left-to-right variant used only for XPDR squawk display
 // MAX7219: row 0 = rightmost, row 3 = leftmost → 3-digitPos maps first char to left
-void updateDisplay4Left(const String &text) {
+void updateDisplay4Left(const char *text) {
   int textPos = 0;
+  int textLen = strlen(text);
   for (int digitPos = 0; digitPos < 4; digitPos++) {
-    if (textPos >= text.length()) {
+    if (textPos >= textLen) {
       lc.setRow(DISP_DEVICE, 3 - digitPos, 0b00000000);
       continue;
     }
-    char c = text.charAt(textPos);
+    char c = text[textPos];
     if (c == '.') {
       textPos++;
-      if (textPos >= text.length()) {
+      if (textPos >= textLen) {
         lc.setRow(DISP_DEVICE, 3 - digitPos, 0b00000000);
         continue;
       }
-      c = text.charAt(textPos);
+      c = text[textPos];
     }
     byte pattern = charTo7Seg(c);
     lc.setRow(DISP_DEVICE, 3 - digitPos, pattern);
@@ -466,39 +393,40 @@ void updateDisplay4Left(const String &text) {
   }
 }
 
-void displayTextFull(const String &text) {
-  currentFull = text;
+static int displayEffectiveLength(const char *s) {
+  int cnt = 0;
+  for (; *s; s++) if (*s != '.') cnt++;
+  return cnt;
+}
+
+static void buildDisplayWindow(const char *full, int offsetChars, char *out) {
+  int placed = 0;
+  int skipped = 0;
+  int j = 0;
+  for (int i = 0; full[i] && placed < 4; i++) {
+    char c = full[i];
+    if (c != '.') {
+      if (skipped < offsetChars) { skipped++; continue; }
+      placed++;
+    }
+    out[j++] = c;
+  }
+  while (placed < 4) { out[j++] = ' '; placed++; }
+  out[j] = 0;
+}
+
+void displayTextFull(const char *text) {
+  copyText(currentFull, text, sizeof(currentFull));
   // Determine if scrolling is needed (count effective chars excluding '.')
-  auto effectiveLength = [](const String &s) {
-    int cnt = 0;
-    for (int i = 0; i < s.length(); i++) if (s.charAt(i) != '.') cnt++;
-    return cnt;
-  };
-  scrollEnabled = (effectiveLength(currentFull) > 4);
+  scrollEnabled = (displayEffectiveLength(currentFull) > 4);
   scrollOffset = 0;
   lastScrollTs = millis();
 
   // Build window of up to 4 chars
-  auto buildWindow = [](const String &full) {
-    String out = "";
-    int placed = 0;
-    for (int i = 0; i < full.length() && placed < 4; i++) {
-      char c = full.charAt(i);
-      out += c;
-      if (c != '.') placed++;
-    }
-    while (placed < 4) { out += ' '; placed++; }
-    return out;
-  };
-  String window = buildWindow(currentFull);
+  char window[16];
+  buildDisplayWindow(currentFull, 0, window);
   updateDisplay4(window);
-  displayText4 = window;
-}
-
-// Overload for two-string compatibility with RMP convention (show first 4 of left on 4-digit)
-void displayTextFull(const String &left, const String &right) {
-  // Combine left+right for the 4-digit display (show left first, then right)
-  displayTextFull(left + right);
+  copyText(displayText4, window, sizeof(displayText4));
 }
 
 // Advance scroll offset if needed and refresh display
@@ -506,36 +434,15 @@ void scrollTick(unsigned long now) {
   if (!scrollEnabled) return;
   if ((now - lastScrollTs) < SCROLL_INTERVAL_MS) return;
   lastScrollTs = now;
-  
-  auto effectiveLength = [](const String &s) {
-    int cnt = 0;
-    for (int i = 0; i < s.length(); i++) if (s.charAt(i) != '.') cnt++;
-    return cnt;
-  };
-  
-  auto buildWindow = [](const String &full, int offsetChars) {
-    String out = "";
-    int placed = 0;
-    int skipped = 0;
-    for (int i = 0; i < full.length() && placed < 4; i++) {
-      char c = full.charAt(i);
-      if (c != '.') {
-        if (skipped < offsetChars) { skipped++; continue; }
-        placed++;
-      }
-      out += c;
-    }
-    while (placed < 4) { out += ' '; placed++; }
-    return out;
-  };
 
-  int elen = effectiveLength(currentFull);
+  int elen = displayEffectiveLength(currentFull);
   int maxOffset = max(0, elen - 4);
   scrollOffset++;
   if (scrollOffset > maxOffset) scrollOffset = 0;
-  String window = buildWindow(currentFull, scrollOffset);
+  char window[16];
+  buildDisplayWindow(currentFull, scrollOffset, window);
   updateDisplay4(window);
-  displayText4 = window;
+  copyText(displayText4, window, sizeof(displayText4));
 }
 
 // ============================================================================
@@ -567,9 +474,6 @@ void applyLEDOutputs() {
   // Inverted PWM: BL:0 = off, BL:255 = full brightness
   analogWrite(pwmBrightness, 255 - desiredBrightness);
   
-  hwBacklight = output;
-  hwAtcFailLed = desiredAtcFailLed;
-  hwBrightness = desiredBrightness;
 }
 
 void setLEDState(uint8_t backlight, bool atcFail, uint8_t brightness) {
@@ -577,6 +481,23 @@ void setLEDState(uint8_t backlight, bool atcFail, uint8_t brightness) {
   desiredAtcFailLed = atcFail;
   desiredBrightness = brightness;
   applyLEDOutputs();
+}
+
+void diagSaveHostState() {
+  diagSaveBacklight = desiredBacklight;
+  diagSaveBrightness = desiredBrightness;
+  diagSaveDisplayCfg = (displayBrightness & 0x0F) | (desiredAtcFailLed ? 0x10 : 0x00);
+  for (int i = 0; i < 4; i++) diagSaveText[i] = displayText4[i] ? displayText4[i] : ' ';
+  diagSaveText[4] = 0;
+}
+
+void diagRestoreHostState() {
+  ledTestActive = false;
+  diagActive = false;
+  setDisplayBrightness(diagSaveDisplayCfg & 0x0F);
+  lc.shutdown(DISP_DEVICE, false);
+  displayTextFull(diagSaveText);
+  setLEDState(diagSaveBacklight, (diagSaveDisplayCfg & 0x10) != 0, diagSaveBrightness);
 }
 
 // ============================================================================
@@ -634,7 +555,6 @@ void sendIdentAndState() {
 
 void maybeSendIdentStartup() {
   if (!identSentOnStart) {
-    delay(150);
     sendIdentAndState();
     identSentOnStart = true;
   }
@@ -649,7 +569,7 @@ void routeXpdrDisplay() {
   //   4    → show dsp1 (active XPDR) on all 4 digits
   //   never received → fall back to dsp1 (backward compatible)
   
-  String source;
+  const char *source;
   int showDigits;
   
   if (dsp2Active && dsp2Value >= 0 && dsp2Value <= 3) {
@@ -661,224 +581,254 @@ void routeXpdrDisplay() {
   }
   
   // Negative values → display OFF (XPDR inactive)
-  if (source.startsWith("-")) {
+  if (source[0] == '-') {
     lc.shutdown(DISP_DEVICE, true);
-    displayText4 = "    ";
+    copyText(displayText4, "    ", sizeof(displayText4));
     return;
   }
   
   lc.shutdown(DISP_DEVICE, false);
   
-  // Strip decimal point — XPDR frequency is always integer
-  source.replace(".", "");
-  
   // Build exactly showDigits characters, left-aligned, rest blank
-  String out = "";
-  for (int i = 0; i < 4; i++) {
-    if (i < showDigits && i < source.length()) {
-      out += source.charAt(i);
-    } else {
-      out += ' ';
-    }
+  // (decimal points are stripped — XPDR frequency is always integer)
+  char out[5] = "    ";
+  int si = 0, oi = 0;
+  while (source[si] && oi < showDigits && oi < 4) {
+    char c = source[si++];
+    if (c == '.') continue;
+    out[oi++] = c;
   }
   
-  displayText4 = out;
+  copyText(displayText4, out, sizeof(displayText4));
   updateDisplay4Left(out);
 }
 
 // ============================================================================
 // SERIAL COMMAND PARSING (RMP-compatible protocol)
 // ============================================================================
-void processIncomingLine(const String &line) {
-  int start = 0;
-  while (true) {
-    int sep = line.indexOf(';', start);
-    if (sep < 0) break;
-    String token = line.substring(start, sep);
-    start = sep + 1;
-    token.trim();
-    if (token.length() == 0) continue;
-    
-    if (token.indexOf(':') < 0) {
-      if (token.equalsIgnoreCase("VER") || token.equalsIgnoreCase("VERSION")) {
-        sendIdentAndState();
-        continue;
-      }
-      if (token.equalsIgnoreCase("REQ")) {
-        sendStatusImmediate();
-        continue;
-      }
-      if (token.equalsIgnoreCase("DIAG")) {
-        if (bootState == BOOT_RUNNING && (millis() - bootCompleteTime) < DIAG_AVAILABLE_MS) {
-          bootState = BOOT_DIAG_MENU;
-          diagStartTime = millis();
-          diagStage = 0;
-          Serial.println("DIAG:START;");
-        } else if (bootState == BOOT_RUNNING) {
-          Serial.println("DIAG:LOCKED;");  // DIAG timeout expired
-        }
-        continue;
-      }
-      continue;
+static char* trimInPlace(char *s) {
+  while (*s == ' ' || *s == '\t') s++;
+  char *end = s + strlen(s);
+  while (end > s && (end[-1] == ' ' || end[-1] == '\t')) *--end = 0;
+  return s;
+}
+
+static void upperInPlace(char *s) {
+  for (; *s; s++) if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 32);
+}
+
+static bool ieq(const char *a, const char *b) { return strcasecmp(a, b) == 0; }
+
+static bool startsWith(const char *s, const char *prefix) {
+  return strncmp(s, prefix, strlen(prefix)) == 0;
+}
+
+// "SET ..." - eigene Behandlung, weil die Nutzlast selbst noch einen Doppelpunkt
+// enthaelt ("SET SN:D27B18BB" -> key waere sonst "SET SN").
+static void handleSetCommand(char *tok) {
+  char *p = tok + 3;
+  if (*p == ' ' || *p == ':') p++;
+  char *cmd = p;
+  char *arg = p + strlen(p);
+  char *colon = strchr(p, ':');
+  if (colon) { *colon = 0; arg = trimInPlace(colon + 1); }
+  cmd = trimInPlace(cmd);
+  upperInPlace(cmd);
+
+  if (ieq(cmd, "ENA")) {
+    if (strcmp(arg, SETTINGS_PIN) == 0) { settingsEnabled = true; Serial.println("SET ENA> ;"); }
+    else { Serial.println("SET ENA:FAIL ;"); }
+  }
+  else if (ieq(cmd, "FW") && settingsEnabled) {
+    char *dot = strchr(arg, '.');
+    if (dot > arg && dot[1] != 0) {
+      int major = atoi(arg);
+      int minor = atoi(dot + 1);
+      if (major >= 1 && major <= 9 && minor >= 0 && minor <= 9) {
+        CFG_PCB_VERSION[0]='P'; CFG_PCB_VERSION[1]='C'; CFG_PCB_VERSION[2]='b';
+        CFG_PCB_VERSION[3]=' '; CFG_PCB_VERSION[4]='0'+(char)major; CFG_PCB_VERSION[5]='.';
+        CFG_PCB_VERSION[6]='0'+(char)minor; CFG_PCB_VERSION[7]=0; CFG_PCB_VERSION[8]=0;
+        Serial.println("SET FW:OK ;");
+      } else Serial.println("SET FW:RANGE ;");
+    } else Serial.println("SET FW:FORMAT ;");
+  }
+  else if (ieq(cmd, "ACID") && settingsEnabled) {
+    int len = (int)strlen(arg);
+    bool valid = (len >= 3 && len <= 8 && arg[1] == '-' && isAlpha(arg[0]));
+    for (int i = 2; i < len && valid; i++) if (!isAlpha(arg[i])) valid = false;
+    if (valid) {
+      copyText(CFG_AIRCRAFT_REG, arg, sizeof(CFG_AIRCRAFT_REG));
+      Serial.println("SET ACID:OK ;");
+    } else Serial.println("SET ACID:FORMAT ;");
+  }
+  else if (ieq(cmd, "SN") && settingsEnabled) {
+    bool valid = (strlen(arg) == 8);
+    for (int i = 0; i < 8 && valid; i++) {
+      char c = arg[i];
+      if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) valid = false;
     }
-    
-    int colon = token.indexOf(':');
-    if (colon < 0) continue;
-    String key = token.substring(0, colon);
-    String val = token.substring(colon + 1);
-    key.trim();
-    val.trim();
-    
-    if (key.equalsIgnoreCase("LED1")) {
-      if (!hostOnline) { hostOnline = true; }  // implicit online
-      // Alle 8 Bits sind Backlight-LEDs (siehe Manual)
-      desiredBacklight = parseBin8(val);
-      applyLEDOutputs();
-    }
-    else if (key.equalsIgnoreCase("LED2")) {
-      // LED2 bit 0 = ATC FAIL
-      if (!hostOnline) { hostOnline = true; }  // implicit online
-      uint8_t bits = parseBin8(val);
-      desiredAtcFailLed = bits & 0b00000001;
-      applyLEDOutputs();
-    }
-    else if (key.equalsIgnoreCase("BL")) {
-      if (!hostOnline) { hostOnline = true; }  // implicit online
-      desiredBrightness = constrain(val.toInt(), 0, 255);
-      if (desiredBrightness > 0 && desiredBacklight == 0x00) {
-        desiredBacklight = BACKLIGHT_MASK;  // BL > 0 schaltet das Backlight ein
-      }
-      applyLEDOutputs();
-    }
-    else if (key.equalsIgnoreCase("DISP_BL") || key.equalsIgnoreCase("DSP_BL")) {
-      if (!hostOnline) { hostOnline = true; }  // implicit online
-      setDisplayBrightness(val.toInt());
-    }
-    else if (key.equalsIgnoreCase("DSP1")) {
-      if (!hostOnline) { hostOnline = true; }  // implicit online
-      dsp1Value = val;
-      routeXpdrDisplay();
-    }
-    else if (key.equalsIgnoreCase("DSP2")) {
-      // Character count 0..4 from XPDR (internal routing only, no physical display)
-      if (!hostOnline) { hostOnline = true; }
-      dsp2Value = val.toInt();
-      dsp2Active = true;
-      routeXpdrDisplay();
-    }
-    else if (key.equalsIgnoreCase("DSP3")) {
-      // Standby / partial squawk entry (shown while dsp2 = 0..3)
-      if (!hostOnline) { hostOnline = true; }
-      dsp3Value = val;
-      routeXpdrDisplay();
-    }
-    else if (key.equalsIgnoreCase("STATE")) {
-      // STATE:00 = offline, STATE:01 = online
-      hostOnline = (val == "01" || val == "1");
-      // applyLEDOutputs auto-forces ATC FAIL LED when offline
-      if (hostOnline && displayText4 == offlineMessage) {
-        displayTextFull("    ");
-      }
-    }
-    else if (key.equalsIgnoreCase("REQ")) {
-      forceSendNext = true;
-    }
-    else if (key.equalsIgnoreCase("VER")) {
+    if (valid) {
+      upperInPlace(arg);
+      for (int i = 0; i < 8; i++) CFG_SERIAL_NUMBER[i] = arg[i];
+      CFG_SERIAL_NUMBER[8] = 0;
+      Serial.print("SET SN:OK:"); Serial.print(PANEL_SN_PREFIX); Serial.println(CFG_SERIAL_NUMBER);
+    } else Serial.println("SET SN:FORMAT ;");
+  }
+  else if (ieq(cmd, "EXIT")) {
+    settingsEnabled = false; Serial.println("SET EXIT:OK ;");
+  }
+  else if (ieq(cmd, "WRI") && settingsEnabled) {
+    if (ieq(arg, "YES")) {
+      saveHWInfo(); settingsEnabled = false;
+      Serial.println("SET WRI:OK ;"); triggerSoftwareReset();
+    } else Serial.println("SET WRI:FORMAT ;");
+  }
+  else if (ieq(cmd, "WRITE")) {
+    if (settingsEnabled) { saveHWInfo(); settingsEnabled = false; Serial.println("WRITE:OK ;"); }
+    else Serial.println("WRITE:LOCKED ;");
+  }
+}
+
+static void handleToken(char *tok) {
+  tok = trimInPlace(tok);
+  if (*tok == 0) return;
+
+  char *colon = strchr(tok, ':');
+  if (!colon) {
+    // Einzelbefehle ohne Nutzlast
+    if (ieq(tok, "VER") || ieq(tok, "VERSION")) {
+      displayTextFull(" UEr");
       sendIdentAndState();
+      identSentOnStart = true;
+      pauseUntil = millis() + 200;
+      return;
     }
-    else if (key.equalsIgnoreCase("CFG")) {
-      // Parse configuration: CFG:DEB15;LED1000;DSP800;REG:D-A320
-      String cfgStr = val;
-      int pos = 0;
-      while (pos < cfgStr.length()) {
-        int nextSep = cfgStr.indexOf(';', pos);
-        if (nextSep < 0) nextSep = cfgStr.length();
-        String param = cfgStr.substring(pos, nextSep);
-        param.trim();
-        
-        if (param.startsWith("DEB")) {
-          CFG_BUTTON_DEBOUNCE = constrain(param.substring(3).toInt(), 0, 99);
-        }
-        else if (param.startsWith("LED")) {
-          CFG_LED_REFRESH = constrain(param.substring(3).toInt(), 100, 10000);
-        }
-        else if (param.startsWith("DSP")) {
-          CFG_DISPLAY_REFRESH = constrain(param.substring(3).toInt(), 100, 10000);
-        }
-        else if (param.startsWith("REG:")) {
-          CFG_AIRCRAFT_REG = param.substring(4);
-          if (CFG_AIRCRAFT_REG.length() > 8) CFG_AIRCRAFT_REG = CFG_AIRCRAFT_REG.substring(0, 8);
-        }
-        else if (param.startsWith("SN:")) {
-          String snVal = param.substring(3);
-          if (snVal.length() == 8) { snVal.toUpperCase(); for (int i=0;i<8;i++) CFG_SERIAL_NUMBER[i]=snVal.charAt(i); CFG_SERIAL_NUMBER[8]=0; }
-        }
-        
-        pos = nextSep + 1;
-      }
+    if (ieq(tok, "REQ")) {
+      sendStatusImmediate();
+      return;
     }
-    // --- SET commands (case-insensitive key check) ---
-    else if (key.equalsIgnoreCase("SET") || key.startsWith("SET ")) {
-      String rest;
-      if (key.equalsIgnoreCase("SET")) { rest = val; }
-      else { rest = token.substring(token.indexOf(' ') + 1); }
-      rest.trim();
-      int colonPos = rest.indexOf(':');
-      String cmd = (colonPos >= 0) ? rest.substring(0, colonPos) : rest;
-      String arg = (colonPos >= 0) ? rest.substring(colonPos + 1) : "";
-      cmd.toUpperCase(); arg.trim();
-      
-      if (cmd == "ENA") {
-        if (arg == SETTINGS_PIN) { settingsEnabled = true; Serial.println("SET ENA> ;"); }
-        else { Serial.println("SET ENA:FAIL ;"); }
+    if (ieq(tok, "DIAG")) {
+      if (bootState == BOOT_RUNNING && (millis() - bootShowStart) < DIAG_AVAILABLE_MS) {
+        diagSaveHostState();
+        bootState = BOOT_DIAG_MENU;
+        diagStartTime = millis();
+        menuInitialized = false;
+        Serial.println("DIAG:MENU_START;");
+      } else if (bootState == BOOT_RUNNING) {
+        Serial.println("DIAG:LOCKED;");  // DIAG timeout expired
       }
-      else if (cmd == "FW" && settingsEnabled) {
-        int dotPos = arg.indexOf('.');
-        if (dotPos > 0 && dotPos < arg.length() - 1) {
-          int major = arg.substring(0, dotPos).toInt();
-          int minor = arg.substring(dotPos + 1).toInt();
-          if (major >= 1 && major <= 9 && minor >= 0 && minor <= 9) {
-            snprintf(CFG_PCB_VERSION, 9, "PCb %d.%d", major, minor);
-            Serial.println("SET FW:OK ;");
-          } else Serial.println("SET FW:RANGE ;");
-        } else Serial.println("SET FW:FORMAT ;");
+      return;
+    }
+    if (ieq(tok, "RESET")) {
+      Serial.println("RESET:OK ;");
+      triggerSoftwareReset();
+      return;
+    }
+    return;
+  }
+
+  // "SET ..." vor dem Aufteilen am Doppelpunkt abfangen (Nutzlast enthaelt ':')
+  char *keyEnd = colon;
+  while (keyEnd > tok && (keyEnd[-1] == ' ' || keyEnd[-1] == '\t')) keyEnd--;
+  int keyLen = (int)(keyEnd - tok);
+  if ((keyLen == 3 && strncasecmp(tok, "SET", 3) == 0) ||
+      (keyLen >= 4 && strncmp(tok, "SET ", 4) == 0)) {
+    handleSetCommand(tok);
+    return;
+  }
+
+  *colon = 0;
+  char *key = trimInPlace(tok);
+  char *val = trimInPlace(colon + 1);
+
+  if (ieq(key, "LED1")) {
+    if (!hostOnline) { hostOnline = true; }  // implicit online
+    // Alle 8 Bits sind Backlight-LEDs (siehe Manual)
+    desiredBacklight = parseBin8(val);
+    applyLEDOutputs();
+  }
+  else if (ieq(key, "LED2")) {
+    // LED2 bit 0 = ATC FAIL
+    if (!hostOnline) { hostOnline = true; }  // implicit online
+    uint8_t bits = parseBin8(val);
+    desiredAtcFailLed = bits & 0b00000001;
+    applyLEDOutputs();
+  }
+  else if (ieq(key, "BL")) {
+    if (!hostOnline) { hostOnline = true; }  // implicit online
+    desiredBrightness = constrain(atoi(val), 0, 255);
+    if (desiredBrightness > 0 && desiredBacklight == 0x00) {
+      desiredBacklight = BACKLIGHT_MASK;  // BL > 0 schaltet das Backlight ein
+    }
+    applyLEDOutputs();
+  }
+  else if (ieq(key, "DISP_BL") || ieq(key, "DSP_BL")) {
+    if (!hostOnline) { hostOnline = true; }  // implicit online
+    setDisplayBrightness(atoi(val));
+  }
+  else if (ieq(key, "DSP1")) {
+    if (!hostOnline) { hostOnline = true; }  // implicit online
+    copyText(dsp1Value, val, sizeof(dsp1Value));
+    routeXpdrDisplay();
+  }
+  else if (ieq(key, "DSP2")) {
+    // Character count 0..4 from XPDR (internal routing only, no physical display)
+    if (!hostOnline) { hostOnline = true; }
+    dsp2Value = atoi(val);
+    dsp2Active = true;
+    routeXpdrDisplay();
+  }
+  else if (ieq(key, "DSP3")) {
+    // Standby / partial squawk entry (shown while dsp2 = 0..3)
+    if (!hostOnline) { hostOnline = true; }
+    copyText(dsp3Value, val, sizeof(dsp3Value));
+    routeXpdrDisplay();
+  }
+  else if (ieq(key, "STATE")) {
+    // STATE:00 = offline, STATE:01 = online
+    hostOnline = (strcmp(val, "01") == 0 || strcmp(val, "1") == 0);
+    // applyLEDOutputs auto-forces ATC FAIL LED when offline
+    if (hostOnline && strcmp(displayText4, offlineMessage) == 0) {
+      displayTextFull("    ");
+    }
+  }
+  else if (ieq(key, "REQ")) {
+    forceSendNext = true;
+  }
+  else if (ieq(key, "VER")) {
+    sendIdentAndState();
+  }
+  else if (ieq(key, "CFG")) {
+    // Parse configuration: CFG:DEB15;LED1000;DSP800;REG:D-A320
+    char *p = val;
+    while (*p) {
+      char *nextSep = strchr(p, ';');
+      if (nextSep) *nextSep = 0;
+      char *param = trimInPlace(p);
+
+      if (startsWith(param, "DEB")) {
+        CFG_BUTTON_DEBOUNCE = constrain(atoi(param + 3), 0, 99);
       }
-      else if (cmd == "ACID" && settingsEnabled) {
-        if (arg.length() >= 3 && arg.length() <= 8 && arg.indexOf('-') == 1 && isAlpha(arg.charAt(0))) {
-          bool valid = true;
-          for (int i = 2; i < arg.length(); i++) if (!isAlpha(arg.charAt(i))) { valid = false; break; }
-          if (valid) { CFG_AIRCRAFT_REG = arg; Serial.println("SET ACID:OK ;"); }
-          else Serial.println("SET ACID:FORMAT ;");
-        } else Serial.println("SET ACID:FORMAT ;");
+      else if (startsWith(param, "LED")) {
+        CFG_LED_REFRESH = constrain(atoi(param + 3), 100, 10000);
       }
-      else if (cmd == "SN" && settingsEnabled) {
-        if (arg.length() == 8) {
-          bool valid = true;
-          for (int i = 0; i < 8 && valid; i++) {
-            char c = arg.charAt(i);
-            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) valid = false;
-          }
-          if (valid) {
-            arg.toUpperCase();
-            for (int i = 0; i < 8; i++) CFG_SERIAL_NUMBER[i] = arg.charAt(i);
-            CFG_SERIAL_NUMBER[8] = 0;
-            Serial.print("SET SN:OK:"); Serial.print(PANEL_SN_PREFIX); Serial.println(CFG_SERIAL_NUMBER);
-          } else Serial.println("SET SN:FORMAT ;");
-        } else Serial.println("SET SN:FORMAT ;");
+      else if (startsWith(param, "DSP")) {
+        CFG_DISPLAY_REFRESH = constrain(atoi(param + 3), 100, 10000);
       }
-      else if (cmd == "EXIT") {
-        settingsEnabled = false; Serial.println("SET EXIT:OK ;");
+      else if (startsWith(param, "REG:")) {
+        copyText(CFG_AIRCRAFT_REG, param + 4, sizeof(CFG_AIRCRAFT_REG));
       }
-      else if (cmd == "WRI" && settingsEnabled) {
-        if (arg.equalsIgnoreCase("YES")) {
-          saveHWInfo(); settingsEnabled = false;
-          Serial.println("SET WRI:OK ;"); triggerSoftwareReset();
-        } else Serial.println("SET WRI:FORMAT ;");
+      else if (startsWith(param, "SN:")) {
+        char *snVal = param + 3;
+        if (strlen(snVal) == 8) {
+          upperInPlace(snVal);
+          for (int i = 0; i < 8; i++) CFG_SERIAL_NUMBER[i] = snVal[i];
+          CFG_SERIAL_NUMBER[8] = 0;
+        }
       }
-      else if (cmd == "WRITE") {
-        if (settingsEnabled) { saveHWInfo(); settingsEnabled = false; Serial.println("WRITE:OK ;"); }
-        else Serial.println("WRITE:LOCKED ;");
-      }
+
+      if (!nextSep) break;
+      p = nextSep + 1;
     }
   }
 }
@@ -902,145 +852,43 @@ const uint8_t EEPROM_FORMAT_VERSION = 3; // v3: +serial_number (9 bytes)
 // ============================================================================
 void processSerialTokensFromHost() {
   while (Serial.available()) {
-    char c = Serial.read();
+    wdtFuettern();
+    char c = (char)Serial.read();
     if (c == '\r') continue;
     if (c == '\n') c = ';';
-    serialAccum += c;
-    
-    int idx;
-    while ((idx = serialAccum.indexOf(';')) >= 0) {
-      String token = serialAccum.substring(0, idx);
-      token.trim();
-      serialAccum = serialAccum.substring(idx + 1);
-      if (token.length() == 0) continue;
-      
-      String tokenUp = token;
-      tokenUp.toUpperCase();
-      
-      if (tokenUp == "VER" || tokenUp == "VERSION") {
-        displayTextFull(" UEr");
-        delay(500);
-        displayTextFull("    ");
-        sendIdentAndState();
-        identSentOnStart = true;
-        pauseUntil = millis() + 200;
-        continue;
-      }
-      if (tokenUp == "REQ") {
-        sendStatusImmediate();
-        continue;
-      }
-      if (tokenUp == "DIAG") {
-        if (bootState == BOOT_RUNNING && (millis() - bootCompleteTime) < DIAG_AVAILABLE_MS) {
-          bootState = BOOT_DIAG_MENU;
-          diagStartTime = millis();
-          diagStage = 0;
-          menuInitialized = false;
-          Serial.println("DIAG:MENU_START;");
-        } else if (bootState == BOOT_RUNNING) {
-          Serial.println("DIAG:LOCKED;");  // DIAG timeout expired
-        }
-        continue;
-      }
-      if (tokenUp == "RESET") {
-        Serial.println("RESET:OK ;");
-        triggerSoftwareReset();
-        continue;
-      }
-      if (token.indexOf(':') >= 0) {
-        processIncomingLine(token + ";");
-        continue;
-      }
+    if (rxOverflow) {
+      // Rest der zu langen Zeile bis zum Trenner verwerfen
+      if (c == ';') { rxOverflow = false; rxLen = 0; }
+      continue;
     }
+    if (c == ';') {
+      rxLine[rxLen] = 0;
+      rxLen = 0;
+      handleToken(rxLine);
+      continue;
+    }
+    if (rxLen >= RX_LINE_MAX) {
+      rxOverflow = true;
+      rxLen = 0;
+      Serial.println("ERR:RXOVF;");
+      continue;
+    }
+    rxLine[rxLen++] = c;
   }
 }
 
 // ============================================================================
 // STATUS SENDING
 // ============================================================================
-void sendStatus() {
-  unsigned long now = millis();
-  if (!forceSendNext && (now - lastSendTs) < SEND_MIN_INTERVAL_MS) return;
-  
-  Serial.print("IN1:"); Serial.print(bin8(inputState1)); Serial.print(";");
-  Serial.print("IN2:"); Serial.print(bin8(inputState2)); Serial.print(";");
-  Serial.print("IN3:"); Serial.print(bin8(inputState3)); Serial.print(";");
-  Serial.println();
-  
-  lastSendTs = now;
-  forceSendNext = false;
-}
-
 void sendStatusImmediate() {
   // Force send immediately, bypassing throttle
-  Serial.print("IN1:"); Serial.print(bin8(inputState1)); Serial.print(";");
-  Serial.print("IN2:"); Serial.print(bin8(inputState2)); Serial.print(";");
-  Serial.print("IN3:"); Serial.print(bin8(inputState3)); Serial.print(";");
+  char b[9];
+  Serial.print("IN1:"); Serial.print(bin8(inputState1, b)); Serial.print(";");
+  Serial.print("IN2:"); Serial.print(bin8(inputState2, b)); Serial.print(";");
+  Serial.print("IN3:"); Serial.print(bin8(inputState3, b)); Serial.print(";");
   Serial.println();
   
   lastSendTs = millis();
-}
-
-// ============================================================================
-// BOOT SEQUENCE (non-blocking, millis-based)
-// ============================================================================
-void runBootSequence() {
-  ledTestActive = true;  // Boot LED tests have direct ATC FAIL control
-  unsigned long elapsed = millis() - bootSequenceStart;
-  
-  // Stage 1: Show "boot" for ~3 seconds (0-3000ms)
-  if (elapsed < 3000) {
-    setLEDState(0x00, false, 0);
-    displayTextFull("boot");
-  }
-  // Stage 2: Segment Dance animation (~1000ms, 3000-4000ms)
-  else if (elapsed < 4000) {
-    setLEDState(0x00, false, 0);
-    unsigned long danceElapsed = elapsed - 3000;
-    doSegmentDanceStep(danceElapsed);
-  }
-  // Stage 3: LED Cycle — cycle through all backlight bits + ATC FAIL (~1000ms, 4000-5000ms)
-  else if (elapsed < 5000) {
-    displayTextFull("LED ");
-    unsigned long ledElapsed = elapsed - 4000;
-    doLedCycleStep(ledElapsed);
-  }
-  // Stage 4: All off, sequence complete (5000ms+)
-  else {
-    ledTestActive = false;
-    setLEDState(0x00, false, 0);
-    displayTextFull("    ");
-    bootState = BOOT_RUNNING;
-    bootCompleteTime = millis();     // record when boot finished for DIAG timeout
-    forceSendNext = true;
-    maybeSendIdentStartup();
-  }
-}
-
-// Segment dance: elegant animation lighting individual segments across all 4 digits
-void doSegmentDanceStep(unsigned long elapsed) {
-  // Phase timing: each segment shown for ~120ms
-  int segIndex = (elapsed / 120) % 8;
-  byte segPattern = 1 << segIndex;
-  
-  // Light up the current segment on all 4 digits
-  for (int d = 0; d < 4; d++) {
-    lc.setRow(DISP_DEVICE, d, segPattern);
-  }
-}
-
-// LED cycle: walk through all backlight LEDs + ATC FAIL LED
-void doLedCycleStep(unsigned long elapsed) {
-  // 150ms per LED, 9 LEDs (8 backlight + 1 ATC FAIL)
-  int ledIndex = (elapsed / 150) % 9;
-  
-  if (ledIndex < 8) {
-    // Backlight shift register LEDs
-    setLEDState(1 << ledIndex, false, 128);
-  } else {
-    // ATC FAIL LED
-    setLEDState(0x00, true, 128);
-  }
 }
 
 // ============================================================================
@@ -1050,13 +898,13 @@ void updateOfflineDisplay() {
   unsigned long now = millis();
   
   if (!hostOnline) {
-    if (!offlineMessageShown && displayText4 == "    ") {
+    if (!offlineMessageShown && strcmp(displayText4, "    ") == 0) {
       displayTextFull(offlineMessage);
       offlineDisplayStart = now;
       offlineMessageShown = true;
     }
     else if (offlineMessageShown && (now - offlineDisplayStart) >= OFFLINE_DISPLAY_DURATION_MS) {
-      if (displayText4 == offlineMessage) {
+      if (strcmp(displayText4, offlineMessage) == 0) {
         displayTextFull("    ");
       }
     }
@@ -1067,7 +915,7 @@ void updateOfflineDisplay() {
 
 void reactivateOfflineMessage() {
   if (!hostOnline && !offlineMessageShown) {
-    if (displayText4 == "    ") {
+    if (strcmp(displayText4, "    ") == 0) {
       displayTextFull(offlineMessage);
       offlineDisplayStart = millis();
       offlineMessageShown = true;
@@ -1081,17 +929,14 @@ void reactivateOfflineMessage() {
 // ============================================================================
 void runButtonTest() {
   static bool headerShown = false;
-  static unsigned long testStartTime = 0;
   static unsigned long diagBlinkStart = 0;
   static bool diagBlinkActive = false;
-  static String diagAlt1 = "";
-  static String diagAlt2 = "";
+  static const char *diagAlt1 = "";
+  static const char *diagAlt2 = "";
   static unsigned long diagBlinkDuration = 0;
-  static bool lastKnownPressed = false;
   
   if (!headerShown) {
     displayTextFull("PrSS");
-    testStartTime = millis();
     headerShown = true;
     readShiftRegisters(lastInputState1, lastInputState2, lastInputState3);
   }
@@ -1134,10 +979,10 @@ void runButtonTest() {
           bool isPressed = (currentIn1 >> i) & 1;
           
           if (isPressed) {
-            diagAlt1 = getButtonDef(i, 1)->name; diagAlt2 = "PrSS";
+            diagAlt1 = getButtonDef(i, 1); diagAlt2 = "PrSS";
             diagBlinkStart = now; diagBlinkDuration = 1200; diagBlinkActive = true;
           } else {
-            diagAlt1 = getButtonDef(i, 1)->name; diagAlt2 = "rlSt";
+            diagAlt1 = getButtonDef(i, 1); diagAlt2 = "rlSt";
             diagBlinkStart = now; diagBlinkDuration = 1200; diagBlinkActive = true;
           }
           lastButtonActivityTs = now;
@@ -1156,10 +1001,10 @@ void runButtonTest() {
           bool isPressed = (currentIn2 >> i) & 1;
           
           if (isPressed) {
-            diagAlt1 = getButtonDef(i, 2)->name; diagAlt2 = "PrSS";
+            diagAlt1 = getButtonDef(i, 2); diagAlt2 = "PrSS";
             diagBlinkStart = now; diagBlinkDuration = 1200; diagBlinkActive = true;
           } else {
-            diagAlt1 = getButtonDef(i, 2)->name; diagAlt2 = "rlSt";
+            diagAlt1 = getButtonDef(i, 2); diagAlt2 = "rlSt";
             diagBlinkStart = now; diagBlinkDuration = 1200; diagBlinkActive = true;
           }
           lastButtonActivityTs = now;
@@ -1178,10 +1023,10 @@ void runButtonTest() {
           bool isPressed = (currentIn3 >> i) & 1;
           
           if (isPressed) {
-            diagAlt1 = getButtonDef(i, 3)->name; diagAlt2 = "PrSS";
+            diagAlt1 = getButtonDef(i, 3); diagAlt2 = "PrSS";
             diagBlinkStart = now; diagBlinkDuration = 1200; diagBlinkActive = true;
           } else {
-            diagAlt1 = getButtonDef(i, 3)->name; diagAlt2 = "rlSt";
+            diagAlt1 = getButtonDef(i, 3); diagAlt2 = "rlSt";
             diagBlinkStart = now; diagBlinkDuration = 1200; diagBlinkActive = true;
           }
           lastButtonActivityTs = now;
@@ -1217,75 +1062,7 @@ void runButtonTest() {
       lastClrPressTs = now;
     }
     clrWasPressed = clrPressed;
-    
-    delayMicroseconds(500);
-  }
-}
-
-// ============================================================================
-// SHIFT REGISTER TEST — Live display of IN1/IN2 states (4-digit)
-// ============================================================================
-void runShiftRegTest() {
-  static bool headerShown = false;
-  static unsigned long lastToggleTs = 0;
-  static bool showIN1 = true;
-  
-  if (!headerShown) {
-    displayTextFull("ShIF");
-    delay(1000);
-    headerShown = true;
-    lastToggleTs = millis();
-  }
-  
-  unsigned long now = millis();
-  
-  while (true) {
-    now = millis();
-    
-    uint8_t currentIn1;
-    uint8_t currentIn2;
-    uint8_t currentIn3;
-    readShiftRegisters(currentIn1, currentIn2, currentIn3);
-    
-    // Toggle between IN1, IN2, IN3 display every 1.5 seconds
-    if (now - lastToggleTs >= 1500) {
-      showIN1 = !showIN1;
-      lastToggleTs = now;
-    }
-    
-    if (showIN1) {
-      String disp = "1:";
-      disp += (currentIn1 & 0x80) ? "1" : "0";
-      disp += (currentIn1 & 0x40) ? "1" : "0";
-      disp += (currentIn1 & 0x20) ? "1" : "0";
-      displayTextFull(disp);
-    } else {
-      // Alternate IN2 and IN3
-      String disp = "2:";
-      disp += (currentIn2 & 0x80) ? "1" : "0";
-      disp += (currentIn2 & 0x40) ? "1" : "0";
-      disp += (currentIn2 & 0x20) ? "1" : "0";
-      displayTextFull(disp);
-    }
-    
-    // CLR double-click to exit
-    static unsigned long lastClrPressTs = 0;
-    static bool clrWasPressed = false;
-    bool clrPressed = (currentIn3 & (1 << 5));
-    
-    if (clrPressed && !clrWasPressed) {
-      if (now - lastClrPressTs < 500) {
-        delay(200);
-        displayTextFull("    ");
-        menuMode = 0;
-        menuInitialized = false;
-        headerShown = false;
-        return;
-      }
-      lastClrPressTs = now;
-    }
-    clrWasPressed = clrPressed;
-    
+    wdtFuettern();
     delayMicroseconds(500);
   }
 }
@@ -1328,9 +1105,7 @@ void runDiagMenu() {
   
   // Auto-exit after inactivity
   if ((now - lastMenuActivityTs) >= MENU_INACTIVITY_TIMEOUT_MS) {
-    ledTestActive = false;
-    setLEDState(0x00, false, 0);
-    displayTextFull("    ");
+    diagRestoreHostState();
     bootState = BOOT_RUNNING;
     menuInitialized = false;
     return;
@@ -1373,7 +1148,6 @@ void runDiagMenu() {
     // CLR (Enter) handling
     if (clrPressed && !lastClrPressed) {
       lastClrPressed = true;
-      lastClrPressTime = now;
       lastMenuActivityTs = now;
       
       switch (menuIndex) {
@@ -1402,10 +1176,7 @@ void runDiagMenu() {
           break;
         case 4:
           // Exit
-          ledTestActive = false;
-          diagActive = false;
-          setLEDState(0x00, false, 0);
-          displayTextFull("    ");
+          diagRestoreHostState();
           bootState = BOOT_RUNNING;
           menuInitialized = false;
           return;
@@ -1505,121 +1276,6 @@ void do_segment_sweep_step_4dig(unsigned long elapsed) {
   }
 }
 
-// ============================================================================
-// FULL DIAG SEQUENCE (runFullDiagSequence)
-// ============================================================================
-void runFullDiagSequence() {
-  ledTestActive = true;  // Full DIAG LED tests have direct ATC FAIL control
-  unsigned long elapsed = millis() - diagStartTime;
-  
-  // Stage 0: "dIAG" message (0-2000ms)
-  if (elapsed < 2000) {
-    setLEDState(0x00, false, 0);
-    displayTextFull("dIAG");
-  }
-  // Stage 1: Digit count 0-9 with DP sweep (2000-6000ms)
-  else if (elapsed < 6000) {
-    setLEDState(0x00, false, 0);
-    do_display_count_step_4dig(elapsed - 2000);
-  }
-  // Stage 2: Full LED test — all backlight + ATC FAIL on (6000-8000ms)
-  else if (elapsed < 8000) {
-    setLEDState(0xFF, true, 255);
-    displayTextFull("8888");
-  }
-  // Stage 3: Shift register input test (8000-12000ms)
-  else if (elapsed < 12000) {
-    setLEDState(0x00, false, 128);
-    
-    uint8_t in1;
-    uint8_t in2;
-    uint8_t in3;
-    readShiftRegisters(in1, in2, in3);
-    
-    // Show IN1 high nibble as binary on 4 digits
-    String disp = "";
-    for (int i = 7; i >= 4; i--) {
-      disp += (in1 & (1 << i)) ? "1" : "0";
-    }
-    displayTextFull(disp);
-    
-    Serial.print("DIAG:IN1="); Serial.print(bin8(in1));
-    Serial.print(";IN2="); Serial.print(bin8(in2));
-    Serial.print(";IN3="); Serial.println(bin8(in3));
-  }
-  // Stage 4: LED walk pattern (12000-16000ms)
-  else if (elapsed < 16000) {
-    // Alternate "LEd " / "run " every 500ms
-    if (((elapsed / 500) % 2) == 0) {
-      displayTextFull("LEd ");
-    } else {
-      displayTextFull("run ");
-    }
-    do_led_walk_step(elapsed - 12000);
-  }
-  // Stage 5: Segment test (16000-20000ms)
-  else if (elapsed < 20000) {
-    setLEDState(0x00, false, 128);
-    if (elapsed < 17000) {
-      // brief pause before sweep
-    } else {
-      do_segment_sweep_step_4dig(elapsed - 17000 + 500);
-    }
-  }
-  // Stage 6: Brightness fade test (20000-24000ms)
-  else if (elapsed < 24000) {
-    displayTextFull("brIG");
-    setLEDState(0xFF, true, 255);
-    do_brightness_fade_step(elapsed - 20000);
-  }
-  // Stage 7: "PASS" message (24000-27000ms)
-  else if (elapsed < 27000) {
-    setLEDState(0x00, false, 128);
-    displayTextFull("PASS");
-  }
-  // Stage 8: Return to running
-  else {
-    ledTestActive = false;
-    setDisplayBrightness(displayBrightness);
-    setLEDState(0x00, false, 0);
-    displayTextFull("    ");
-    if (diagReturnToMenu) {
-      setLEDState(0x00, false, 0);
-      displayTextFull("    ");
-      bootState = BOOT_DIAG_MENU;
-      menuInitialized = false;
-      diagReturnToMenu = false;
-    } else {
-      bootState = BOOT_RUNNING;
-    }
-    diagComboWasActive = false;
-    offlineMessageShown = false;
-    Serial.println("DIAG:COMPLETE;");
-  }
-}
-
-// Display count step for 4-digit display
-void do_display_count_step_4dig(unsigned long elapsed) {
-  int digit = (elapsed / 400) % 10;
-  int dpPos = (elapsed / 400) % 4;
-  
-  String disp = "";
-  for (int i = 0; i < 4; i++) {
-    disp += String(digit);
-    if (i == dpPos) disp += ".";
-  }
-  displayTextFull(disp);
-}
-
-// Brightness fade step (shared)
-void do_brightness_fade_step(unsigned long elapsed) {
-  int fadePos = elapsed % 2000;
-  int brightness = (fadePos < 1000) ? (fadePos / 4) : (255 - ((fadePos - 1000) / 4));
-  
-  analogWrite(pwmBrightness, brightness);
-  lc.setIntensity(DISP_DEVICE, brightness / 17);
-}
-
 // Check for DIAG combo: CLR (IN3 bit 5) + "7" (IN2 bit 7) pressed simultaneously
 // Only available within DIAG_AVAILABLE_MS (30s) after boot
 void checkDiagCombo() {
@@ -1628,10 +1284,10 @@ void checkDiagCombo() {
   bool comboActive = clrActive && key7Active;
   
   if (bootState == BOOT_RUNNING && comboActive && !diagComboWasActive) {
-    if ((millis() - bootCompleteTime) < DIAG_AVAILABLE_MS) {
+    if ((millis() - bootShowStart) < DIAG_AVAILABLE_MS) {
+      diagSaveHostState();
       bootState = BOOT_DIAG_MENU;
       diagStartTime = millis();
-      diagStage = 0;
       Serial.println("DIAG:START;");
       diagComboWasActive = true;
     }
@@ -1639,6 +1295,34 @@ void checkDiagCombo() {
   }
   else if (!comboActive) {
     diagComboWasActive = false;
+  }
+}
+
+// ============================================================================
+// BOOT SEQUENCE (non-blocking, 1.2 s: 4 Stellen L->R, LED blinkt zweimal)
+// ============================================================================
+void updateBootShow(unsigned long elapsed) {
+  if (elapsed < 800) {
+    int step = elapsed / 200;
+    for (int d = 0; d < 4; d++) {
+      lc.setRow(DISP_DEVICE, 3 - d, (d == step) ? 0x7F : 0x00);
+    }
+    digitalWrite(ledAtcFail, HIGH);  // aktiv-low: LED waehrend Chase aus
+  } else if (elapsed < 1200) {
+    unsigned long t = elapsed - 800;
+    bool on = (t < 100) || (t >= 200 && t < 300);
+    digitalWrite(ledAtcFail, on ? LOW : HIGH);
+    lc.clearDisplay(DISP_DEVICE);
+  } else {
+    lc.shutdown(DISP_DEVICE, false);
+    setDisplayBrightness(displayBrightness);
+    displayTextFull("    ");
+    if (dsp2Active || dsp1Value[0] || dsp3Value[0]) routeXpdrDisplay();
+    applyLEDOutputs();
+    bootState = BOOT_RUNNING;
+    bootShowStart = millis();
+    forceSendNext = true;
+    maybeSendIdentStartup();
   }
 }
 
@@ -1662,6 +1346,26 @@ uint8_t calcCfgChecksum(uint8_t version, const char *reg8, const char *pcb8, con
   return (uint8_t)(sum & 0xFF);
 }
 
+// Text aus einem EEPROM-Feld uebernehmen: nur druckbare Zeichen, Leerzeichen am
+// Ende abschneiden, Leerzeichen INNEN erhalten ("PCB 1.2" bleibt "PCB 1.2").
+static void copyTrim(char *dst, const char *src, int n) {
+  int len = 0;
+  for (int i = 0; i < n && src[i]; i++) {
+    if (src[i] >= 0x20 && src[i] <= 0x7E) dst[len++] = src[i];
+  }
+  while (len > 0 && dst[len - 1] == ' ') len--;
+  dst[len] = 0;
+}
+
+static bool plausibleText(const char *s, int n) {
+  bool any = false;
+  for (int i = 0; i < n && s[i]; i++) {
+    if (s[i] < 0x20 || s[i] > 0x7E) return false;
+    if (s[i] != ' ') any = true;
+  }
+  return any;
+}
+
 void loadHWInfo() {
   uint16_t magic = (uint16_t)EEPROM.read(EEPROM_BASE_ADDR) | ((uint16_t)EEPROM.read(EEPROM_BASE_ADDR+1) << 8);
   if (magic != EEPROM_MAGIC) { generateSerialNumber(CFG_SERIAL_NUMBER); saveHWInfo(); return; }
@@ -1669,36 +1373,39 @@ void loadHWInfo() {
   char regbuf[9]; char pcbbuf[9];
   for (int i = 0; i < 8; i++) { regbuf[i] = (char)EEPROM.read(EEPROM_BASE_ADDR+3+i); pcbbuf[i] = (char)EEPROM.read(EEPROM_BASE_ADDR+11+i); }
   regbuf[8] = 0; pcbbuf[8] = 0;
-  
+
+  // Altformat v1/v2: Reg und PCB uebernehmen, nur die Seriennummer wird neu
+  // gewuerfelt (altes Format hatte eine andere Laenge).
   if (ver <= 2) {
-    // v1 only had reg at offset 11 (crc), no pcb. Try best-effort load.
     if (ver == 1) {
       uint8_t storedCs = EEPROM.read(EEPROM_BASE_ADDR+11);
-      if (storedCs == calcCfgChecksum(ver, regbuf, "        ", "         ")) {
-        String regStr = ""; for (int i = 0; i < 8; i++) if (regbuf[i]!=0 && regbuf[i]!=' ') regStr += regbuf[i];
-        if (regStr.length()>0) CFG_AIRCRAFT_REG = regStr;
+      if (storedCs == calcCfgChecksum(ver, regbuf, "        ", "         ") && plausibleText(regbuf, 8)) {
+        copyTrim(CFG_AIRCRAFT_REG, regbuf, 8);
       }
+    } else {
+      if (plausibleText(regbuf, 8)) copyTrim(CFG_AIRCRAFT_REG, regbuf, 8);
+      if (plausibleText(pcbbuf, 8)) copyTrim(CFG_PCB_VERSION, pcbbuf, 8);
     }
     generateSerialNumber(CFG_SERIAL_NUMBER); saveHWInfo(); return;
   }
   if (ver != EEPROM_FORMAT_VERSION) { generateSerialNumber(CFG_SERIAL_NUMBER); saveHWInfo(); return; }
-  
+
   char snbuf[10]; for (int i=0;i<9;i++) snbuf[i]=(char)EEPROM.read(EEPROM_BASE_ADDR+19+i); snbuf[9]=0;
   if (EEPROM.read(EEPROM_BASE_ADDR+28) != calcCfgChecksum(ver,regbuf,pcbbuf,snbuf)) { generateSerialNumber(CFG_SERIAL_NUMBER); saveHWInfo(); return; }
-  
-  String regStr = ""; for (int i=0;i<8;i++) if (regbuf[i]!=0 && regbuf[i]!=' ') regStr += regbuf[i];
-  if (regStr.length()>0) CFG_AIRCRAFT_REG = regStr;
-  String pcbStr = ""; for (int i=0;i<8;i++) pcbStr += (pcbbuf[i]?pcbbuf[i]:' ');
-  while (pcbStr.length()>0 && pcbStr.charAt(pcbStr.length()-1)==' ') pcbStr.remove(pcbStr.length()-1);
-  if (pcbStr.length()>0) strncpy(CFG_PCB_VERSION, pcbStr.c_str(), 8);
-  
-  int si=0; for (int i=0;i<8;i++) if (snbuf[i]!=0 && snbuf[i]!=' ') CFG_SERIAL_NUMBER[si++]=snbuf[i];
-  CFG_SERIAL_NUMBER[si]=0;
-  if (si==0) { generateSerialNumber(CFG_SERIAL_NUMBER); saveHWInfo(); }
+
+  char tmp[9];
+  copyTrim(tmp, regbuf, 8);
+  if (tmp[0]) copyText(CFG_AIRCRAFT_REG, tmp, sizeof(CFG_AIRCRAFT_REG));
+  copyTrim(tmp, pcbbuf, 8);
+  if (tmp[0]) copyText(CFG_PCB_VERSION, tmp, sizeof(CFG_PCB_VERSION));
+
+  copyTrim(CFG_SERIAL_NUMBER, snbuf, 9);
+  if (CFG_SERIAL_NUMBER[0] == 0) { generateSerialNumber(CFG_SERIAL_NUMBER); saveHWInfo(); }
 }
 
 void saveHWInfo() {
-  char regbuf[8]; for (int i=0;i<8;i++) regbuf[i]=(i<CFG_AIRCRAFT_REG.length())?CFG_AIRCRAFT_REG.charAt(i):' ';
+  char regbuf[8]; int rlen = strlen(CFG_AIRCRAFT_REG);
+  for (int i=0;i<8;i++) regbuf[i]=(i<rlen)?CFG_AIRCRAFT_REG[i]:' ';
   char pcbbuf[8]; int plen=strlen(CFG_PCB_VERSION);
   for (int i=0;i<8;i++) pcbbuf[i]=(i<plen)?CFG_PCB_VERSION[i]:' ';
   char snbuf[9]; int slen=strlen(CFG_SERIAL_NUMBER);
@@ -1716,6 +1423,7 @@ void saveHWInfo() {
 }
 
 void setup() {
+  MCUSR = 0;        // WDRF/BORF/EXTRF/PORF quittieren (v. a. nach WDT-Reset)
   wdt_disable();
   Serial.begin(115200);
   
@@ -1758,41 +1466,25 @@ void setup() {
   Serial.print("ms, REG="); Serial.println(CFG_AIRCRAFT_REG);
   Serial.print("IDENT:"); Serial.println(PANEL_IDENT);
   
-  // Boot fade-in (non-blocking backlight)
-  bootState = BOOT_FADE;
-  desiredBacklight = 0xFF;  // Puls braucht ein Muster (alle 8 Backlight-Bits)
-  bootFadeStart = millis();
-  desiredBrightness = 0;
-  applyLEDOutputs();
+  // Bootsequenz (nicht blockierend, Serial bleibt bedienbar)
+  bootState = BOOT_SHOW;
+  bootShowStart = millis();
+  maybeSendIdentStartup();
+  wdt_enable(WDTO_2S);   // Selbstheilung, falls der Sketch haengt
 }
 
 // ============================================================================
 // MAIN LOOP
 // ============================================================================
 void loop() {
+  wdtFuettern();
   unsigned long now = millis();
   
-  // ── Boot backlight welcome pulse (fade-IN + fade-OUT, non-blocking) ──
-  if (bootState == BOOT_FADE) {
-    unsigned long elapsed = now - bootFadeStart;
-    unsigned long totalMs = BOOT_FADE_DURATION_MS * 2;  // in + out
-    if (elapsed >= totalMs) {
-      desiredBrightness = 0;
-      applyLEDOutputs();
-      bootState = BOOT_RUNNING;
-      forceSendNext = true;
-      maybeSendIdentStartup();
-    } else if (elapsed < BOOT_FADE_DURATION_MS) {
-      // Phase 1: fade IN  0 → 255
-      desiredBrightness = (uint8_t)((unsigned long)255 * elapsed / BOOT_FADE_DURATION_MS);
-      applyLEDOutputs();
-    } else {
-      // Phase 2: fade OUT  255 → 0
-      unsigned long outElapsed = elapsed - BOOT_FADE_DURATION_MS;
-      desiredBrightness = 255 - (uint8_t)((unsigned long)255 * outElapsed / BOOT_FADE_DURATION_MS);
-      applyLEDOutputs();
-    }
-    return;  // Skip main loop during fade
+  // ── Bootsequenz (nicht blockierend, Serial bleibt bedienbar) ──
+  if (bootState == BOOT_SHOW) {
+    processSerialTokensFromHost();
+    updateBootShow(now - bootShowStart);
+    return;
   }
   
   // Handle DIAG menu
@@ -1801,14 +1493,9 @@ void loop() {
     return;
   }
   
-  // Handle DIAG test sequence
-  if (bootState == BOOT_DIAG_TEST) {
-    runFullDiagSequence();
-    return;
-  }
-  
   if (now < pauseUntil) return;
-  
+  if (strcmp(displayText4, " UEr") == 0) displayTextFull("    ");
+
   processSerialTokensFromHost();
   
   if (now - lastLoopTs < LOOP_INTERVAL_MS) return;
