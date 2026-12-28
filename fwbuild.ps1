@@ -483,6 +483,15 @@ function Invoke-GitCommit {
             git add .
             Write-Host "  git commit ..." -ForegroundColor Cyan
             git commit -m $Meldung
+            # Der OTA-Publisher (publish-ota.sh) committet in DASSELBE Repo
+            # (thinclient/, thinclient-dev/).  Ohne Rebase-Pull scheitert der
+            # Push mit "fetch first" - genau das kam am 28.12.2026 vor.
+            Write-Host "  git pull --rebase (OTA-Commits einholen) ..." -ForegroundColor Cyan
+            git pull --rebase origin main
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "  X Rebase fehlgeschlagen - bitte von Hand aufloesen (git rebase --abort macht es rueckgaengig)" -ForegroundColor Red
+                return
+            }
             Write-Host "  git push (GitHub) ..." -ForegroundColor Cyan
             git push
             if ($LASTEXITCODE -ne 0) {
