@@ -91,6 +91,28 @@ constexpr uint16_t DME_CEO_OFF = 0x3842;   // rgb(57, 8, 16)   ~22 %
 constexpr uint16_t DME_NEO_OFF = 0x0861;   // rgb(8, 12, 8)    kaum sichtbar
 constexpr uint16_t SCHWARZ = 0x0000;
 
+// --- Failure Flags ---------------------------------------------------------
+// FCOM A320, NAVIGATION - DDRMI: "The DDRMI has also VOR/ADF flags and HDG
+// flags when the associated information is not available." Angezeigt, wenn der
+// VOR-/ADF-Empfaenger ausgefallen ist (dann nur die zugehoerige VOR/ADF-Flagge),
+// das DDRMI selbst gestoert ist, das Heading von den ADIRS ungueltig ist oder
+// die Versorgung fehlt.
+//
+// OFFEN (Bildreferenz fehlt noch): die exakte Lage der Flaggenfelder im
+// Original. Die drei Positionen unten sind aus der Geraeteordnung abgeleitet
+// (HDG im oberen Rosenfeld, VOR/ADF an der jeweiligen Zeigerseite) und
+// aendern sich hier an genau einer Stelle, sobald eine Originalaufnahme
+// vorliegt. Nichts davon ist geraten worden im Sinne von "sieht huebsch aus".
+constexpr uint16_t FLAG_ROT = 0xE124;             // Flaggenfeld, ~ rgb(232,36,36)
+constexpr int FLAG_BREITE = 96;
+constexpr int FLAG_HOEHE  = 30;
+constexpr int FLAG_HDG_X  = CX - FLAG_BREITE / 2;
+constexpr int FLAG_HDG_Y  = CY - 110;             // oberes Rosenfeld
+constexpr int FLAG_PTR1_X = CX - 150;             // links, an Zeiger 1
+constexpr int FLAG_PTR1_Y = CY - FLAG_HOEHE / 2;
+constexpr int FLAG_PTR2_X = CX + 54;              // rechts, an Zeiger 2
+constexpr int FLAG_PTR2_Y = CY - FLAG_HOEHE / 2;
+
 // Kurswinkel -> Bildschirmpunkt. 0 Grad ist oben, positiv im Uhrzeigersinn.
 inline void pol(float cx, float cy, float radius, float grad, int16_t &x, int16_t &y)
 {
@@ -493,8 +515,13 @@ void CC_DDRMI::drawNeedles()
     // werden: Display-Winkel = Peilung - Heading. Mit dem absoluten Wert
     // landet er auf der falschen Rosenmarke (gemessen: QDM 264.8 bei hdg 84.8
     // ergab Marke "35" statt "27").
-    const float rel1 = st.brg1 - st.hdg;
-    const float rel2 = st.brg2 - st.hdg;
+    // FCOM: "As long as the VOR/ADF flag is shown ... the associated bearing
+    // pointer remains at the last valid position, or into the horizontal
+    // line." 270 Grad = 9 Uhr = Waagerechte nach links.
+    const float ziel1 = (!st.valid1 && zeigerWaagerechtBeiFlag) ? 270.0f : st.brg1;
+    const float ziel2 = (!st.valid2 && zeigerWaagerechtBeiFlag) ? 270.0f : st.brg2;
+    const float rel1 = ziel1 - st.hdg;
+    const float rel2 = ziel2 - st.hdg;
     z1.pushRotateZoom(&lcd, (float)CX, (float)CY, rel1, 1.0f, 1.0f, TRANSP);
     z2.pushRotateZoom(&lcd, (float)CX, (float)CY, rel2, 1.0f, 1.0f, TRANSP);
 }
@@ -570,17 +597,36 @@ void CC_DDRMI::drawDme()
         float v = f.wert;
         if (v < 0) v = 0;
         if (v > 999.9f) v = 999.9f;
+        // FCOM: "When the station is at less than 1 NM, 0 is shown."
+        if (v < 1.0f) v = 0.0f;
 
-        // Zehntel-NM ganzzahlig: 12.3 -> 123. Daraus die Stellen bauen.
-        const int zehntel = (int)(v * 10.0f + 0.5f);
+        // Stellen bauen. FCOM A320: "The counters indicate distances in NM when
+        // the station is at more than 20 NM, 1/10th of NM when the station is
+        // at less than 20 NM."  Also zwei Zahlenformate, nicht ein Format mit
+        // wanderndem Punkt: >= 20 NM ganze NM ("45", "123"), < 20 NM Zehntel
+        // ("12.3", "5.4").  Fuehrende Nullen bleiben dunkel - eine 45 NM wird
+        // nicht als "045" angezeigt.
         int ziel[5];
+        bool leer[5] = {false, false, false, false, false};
         int punktNach = -1;                 // Index der Stelle, hinter der der Punkt sitzt
         if (ceo) {
-            ziel[0] = (zehntel / 100) % 10;
-            ziel[1] = (zehntel / 10)  % 10;
-            ziel[2] =  zehntel        % 10;
-            if (v < 100.0f) punktNach = 1;   // "12.3", ab 100 ohne Punkt ("123")
+            if (v >= 20.0f) {
+                const int nm = (int)(v + 0.5f);
+                ziel[0] = (nm / 100) % 10;
+                ziel[1] = (nm / 10)  % 10;
+                ziel[2] =  nm        % 10;
+                leer[0] = (nm < 100);
+                leer[1] = (nm < 10);
+            } else {
+                const int zehntel = (int)(v * 10.0f + 0.5f);
+                ziel[0] = (zehntel / 100) % 10;
+                ziel[1] = (zehntel / 10)  % 10;
+                ziel[2] =  zehntel        % 10;
+                leer[0] = (zehntel < 100);   // unter 10 NM: fuehrende Null aus
+                punktNach = 1;
+            }
         } else {
+            const int zehntel = (int)(v * 10.0f + 0.5f);
             ziel[0] = (zehntel / 1000) % 10;
             ziel[1] = (zehntel / 100)  % 10;
             ziel[2] = (zehntel / 10)   % 10;
@@ -592,6 +638,14 @@ void CC_DDRMI::drawDme()
             // Roll-Effekt: Zaehlwerk. Die angezeigte Ziffer laeuft in
             // Einerschritten auf den Zielwert zu, statt zu springen.
             int8_t &akt = st.ziffer[k][i];
+            if (leer[i]) {                   // Stelle bleibt dunkel
+                akt = -1;
+                if (i == punktNach) {
+                    const int dx = x0 + i * (digit_w + gap);
+                    lcd.fillRect(dx + digit_w + 2, y0 + digit_h - 7, 5, 5, farbe);
+                }
+                continue;
+            }
             if (akt < 0 || !rollen) {
                 akt = (int8_t)ziel[i];
             } else if (rollTick && akt != ziel[i]) {
@@ -610,6 +664,38 @@ void CC_DDRMI::drawDme()
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Failure Flags
+// ---------------------------------------------------------------------------
+void CC_DDRMI::flagge(int x, int y, const char *text, uint16_t farbe)
+{
+    static LGFX_Sprite feld(&lcd);
+    static bool init = false;
+    if (!init) {
+        feld.setPsram(true);
+        feld.setColorDepth(8);
+        feld.createSprite(FLAG_BREITE, FLAG_HOEHE);
+        feld.loadFont(A320DDRMI24);
+        init = true;
+    }
+    if (!feld.getBuffer()) return;
+    feld.fillSprite(farbe);
+    feld.setTextColor(SCHWARZ);
+    feld.setTextDatum(top_left);
+    feld.drawString(text, 6, 1);
+    feld.pushSprite(&lcd, x, y);
+}
+
+void CC_DDRMI::drawFlags()
+{
+    // HDG-Flagge: Heading von den ADIRS ungueltig
+    if (!st.hdgV) flagge(FLAG_HDG_X, FLAG_HDG_Y, "HDG", FLAG_ROT);
+    // VOR/ADF-Flagge je Zeiger; die Beschriftung folgt dem Wahlschalter
+    // (0 = VOR, 1 = ADF) - so wie der Zeiger selbst.
+    if (!st.valid1) flagge(FLAG_PTR1_X, FLAG_PTR1_Y, st.sel1 ? "ADF" : "VOR", FLAG_ROT);
+    if (!st.valid2) flagge(FLAG_PTR2_X, FLAG_PTR2_Y, st.sel2 ? "ADF" : "VOR", FLAG_ROT);
+}
+
 void CC_DDRMI::begin()
 {
     needRedraw = true;
@@ -685,6 +771,7 @@ void CC_DDRMI::update()
         drawDme();
         drawLubber();
         drawNeedles();
+        drawFlags();
         return;
     }
 
@@ -712,6 +799,7 @@ void CC_DDRMI::update()
     lastDrawnBrg2 = st.brg2;
     roseDirty = false;
     drawNeedles();
+    drawFlags();
     drawDme();
     needRedraw = false;
 }

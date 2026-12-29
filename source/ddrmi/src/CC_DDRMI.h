@@ -57,6 +57,9 @@ private:
     void drawDme();
     void drawLubber();
     void drawFlags();
+    // Eine Flagge: farbiges Feld mit Text (Sprite, weil drawString auf dem
+    // Palette-Canvas abstuerzt - gleiche Mechanik wie drawDiagBadge).
+    void flagge(int x, int y, const char *text, uint16_t farbe);
 
     // 7-Segment-Ziffer im Rechteck (x,y,b,h) mit Segmentdicke t.
     void pushZiffer(int x, int y, int w, int h, int ziffer, bool ceo);
@@ -79,6 +82,12 @@ private:
         int8_t  ziffer[2][4] = {{-1,-1,-1,-1},{-1,-1,-1,-1}};
         uint32_t rollMs = 0;
     } st;
+
+    // FCOM A320 (NAVIGATION - DDRMI): solange die VOR/ADF-Flagge steht, bleibt
+    // der zugehoerige Zeiger "at the last valid position, or into the
+    // horizontal line" - welches von beidem, haengt an der Flugzeugausstattung.
+    // true  = Waagerechte (9 Uhr), false = letzte gueltige Peilung halten.
+    bool zeigerWaagerechtBeiFlag = true;
 
     bool needRedraw = true;
     bool roseDirty  = true;   // Rose muss neu gezeichnet werden (Heading geaendert)
