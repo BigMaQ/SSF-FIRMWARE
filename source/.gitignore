@@ -11,3 +11,12 @@
 /isis/.pio-venv/
 /isis/.platformio/
 /isis/__pycache__/
+
+# Exception: ddrmi is a PlatformIO project as well (ISIS fork) - track the
+# whole source tree, only the build artefacts stay out.
+!/ddrmi/
+!/ddrmi/**
+/ddrmi/.pio/
+/ddrmi/.pio-venv/
+/ddrmi/.platformio/
+/ddrmi/__pycache__/

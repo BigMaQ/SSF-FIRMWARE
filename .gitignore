@@ -32,3 +32,11 @@ Archiv/
 *.bak-*
 __pycache__/
 
+# Ausnahme: auch DDRMI ist ein PlatformIO-Projekt (ISIS-Fork) - kompletter
+# Quellbaum wird getrackt, nur die Build-Artefakte nicht.
+!source/ddrmi/
+!source/ddrmi/**
+source/ddrmi/.pio/
+source/ddrmi/.pio-venv/
+source/ddrmi/.platformio/
+source/ddrmi/__pycache__/
